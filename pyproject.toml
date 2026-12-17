@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "timem-core"
-version = "0.3.0"
+version = "0.4.0"
 description = "Local temporal memory with bounded cross-stream reasoning and traceable evidence"
 readme = "README.md"
 requires-python = ">=3.9"

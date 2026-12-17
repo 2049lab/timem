@@ -66,17 +66,16 @@ def test_cross_stream_reactivation_does_not_invent_causal_links():
         bridge = m.add("Badge QX31 replaced RX17.", stream="chat", at=T + 25 * D)
         current = m.add("The Kestrel team applied with QX31.", at=T + 110 * D)
         m.add("Another team applied for lunch vouchers.", at=T + 111 * D)
-        assert m.recall("Kestrel", effort="low").sources == (current,)
-        assert m.recall("Kestrel").sources == (bridge, current)
-        deep = m.recall("Kestrel", effort="high")
+        assert m.search("Kestrel")[0].ref == current
+        deep = m.recall("Kestrel")
         assert deep.sources == (old, bridge, current)
         assert all(not s.basis for ep in deep.episodes for s in ep.segments)
-        assert m.recall("Kestrel", effort="high", start=T + D).sources == (bridge, current)
-        assert m.recall("Kestrel", effort="high", stream="notes").sources == (current,)
+        assert m.recall("Kestrel", start=T + D).sources == (bridge, current)
+        assert m.recall("Kestrel", stream="notes").sources == (current,)
         assert not m.recall("unrelated comet eclipse").sources
         assert json.loads(to_json(deep))["overview"] == deep.overview
         m.delete(bridge)
-        assert m.recall("Kestrel", effort="high").sources == (current,)
+        assert m.recall("Kestrel").sources == (current,)
 
 
 def test_late_bridge_and_revision_never_cross_the_snapshot():
@@ -88,7 +87,7 @@ def test_late_bridge_and_revision_never_cross_the_snapshot():
         m.delete(edited, observed_at=T + 5 * H)
 
         def read(n):
-            return m.recall("Kestrel", effort="high", as_of=T + n * H).sources
+            return m.recall("Kestrel", as_of=T + n * H).sources
 
         assert read(1) == ()
         assert read(2) == (current,)
@@ -159,7 +158,7 @@ def test_querying_a_processor_can_follow_explicit_citations_without_sharing_word
 
 @pytest.mark.parametrize(
     "kw",
-    [{"effort": "infinite"}, {"effort": None}, {"budget": True}, {"budget": 0}, {"limit": 0}],
+    [{"budget": True}, {"budget": 0}, {"limit": 0}],
 )
 def test_invalid_recall_limits(kw):
     with Memory() as m, pytest.raises(ValueError):

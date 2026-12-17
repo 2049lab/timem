@@ -1,5 +1,7 @@
 # Testing temporal memory
 
+For retrieval on public datasets, see [LongMemEval-S and LoCoMo](public.md). The local checks below use fictional records to test source selection, revisions and replay. They run without downloads or model calls.
+
 ## Finding evidence without tags
 
 Can a question about a bicycle library lead back to the photo of a repair schedule, even when the caption never mentions the library? The [untagged check](../benchmarks/untagged.py) asks for the exact source revisions that connect the two.
@@ -20,28 +22,36 @@ Each call can return up to six sources. We compare sets of complete references, 
 
 | Retrieval method | Hits | Extras | Precision | Complete | Exact | Abstentions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.3 recall, low | 44/52 | 0 | 100% | 19/24 | 19/24 | 4/4 |
-| 0.3 recall, normal | 48/52 | 1 | 98.0% | 20/24 | 19/24 | 4/4 |
-| 0.3 recall, high | 50/52 | 2 | 96.2% | 22/24 | 20/24 | 4/4 |
+| **0.4.0 default recall** | **51/52** | **2** | **96.2%** | **23/24** | **21/24** | **4/4** |
+| 0.3.0 default recall | 48/52 | 1 | 98.0% | 20/24 | 19/24 | 4/4 |
 | 0.2.0 search, manual keyword | 44/52 | 8 | 84.6% | 20/24 | 16/24 | 4/4 |
 | 0.2.0 search, whole question | 0/52 | 0 | — | 0/24 | 0/24 | 4/4 |
 | 0.2.0 recall, whole question | 0/52 | 0 | — | 0/24 | 0/24 | 4/4 |
 
-All three 0.3 modes received the original questions. Increasing effort from low to high raised bridge coverage from 5/12 to 11/12. High still missed a bridge record and a record visible before deletion. One unrelated bridge result and one namesake caused its two false positives. Every returned revision was visible at the requested cutoff.
+Both recent versions received the original questions via `m.recall(question, limit=6, as_of=cutoff)`. Version 0.4.0 recovered 11 of 12 bridge references and all references for corrections, late arrivals and deletions. One extra bridge result and one namesake caused its two false positives. Every returned revision was visible at the requested cutoff.
 
 Version 0.2.0 used exact topics for recall and literal substrings for search. Both returned nothing for full questions, as expected on this fixture. For a more useful comparison we also gave search a hand-picked keyword per question. This assisted baseline found four of twelve bridge references and returned eight unrelated namesake matches.
 
-**These are development results.** We froze the entries, operations, questions, keywords and expected references before scoring. We then used aggregate results from this set to improve filtering and expansion in 0.3. The [fixture test](../tests/test_untagged_bench.py) pins the original SHA-256 digest. Several cases share a scenario. This check measures source retrieval only. It cannot establish answer quality, summary quality or accuracy on unseen journals.
+**These are development results.** We froze the entries, operations, questions, keywords and expected references before scoring. We used aggregate results from this set to improve filtering and expansion in 0.3. The same fixture remains a regression check for 0.4. The [fixture test](../tests/test_untagged_bench.py) pins the original SHA-256 digest. Several cases share a scenario. This check measures source retrieval only. It cannot establish answer quality, summary quality or accuracy on unseen journals.
 
 ### Reproduce
 
-Run all three effort levels from the repository root. Add `--details` to inspect missing and extra source versions for every imperfect result.
+Run the default retriever from the repository root. Add `--details` to inspect missing and extra source versions for every imperfect result.
 
 ```sh
 PYTHONPATH=src python benchmarks/untagged.py --details
 ```
 
-For the previous release use a separate interpreter and ignore local Python paths. We verified the wheel against [PyPI 0.2.0](https://pypi.org/project/timem-core/0.2.0/).
+To reproduce the historical defaults, use a separate interpreter with [0.3.0](https://pypi.org/project/timem-core/0.3.0/). The `-I` flag keeps the local source tree off the import path.
+
+```sh
+python -m venv .venv/v030
+.venv/v030/bin/python -m pip install timem-core==0.3.0
+.venv/v030/bin/python -I benchmarks/untagged.py --details
+.venv/v030/bin/python -I benchmarks/transfer.py
+```
+
+Only the [0.2.0 baseline](https://pypi.org/project/timem-core/0.2.0/) needs `--legacy`.
 
 ```sh
 python -m venv .venv/baseline
@@ -53,12 +63,12 @@ python -m venv .venv/baseline
 
 The [transfer check](../benchmarks/transfer.py) uses 36 fictional sources, one correction and 17 English, Chinese and mixed-language questions. Fourteen are answerable and three ask for absent evidence. The author had previously seen the retrieval implementation. The cases and expected revisions were fixed before the first run. This is an internal check of how well the rules transfer to different wording.
 
-| High effort, limit 6 | Targets recovered | Precision | Exact answerable sets | Correct empty results |
-| --- | ---: | ---: | ---: | ---: |
-| First run with ranking frozen | 14/20 | 14/18 | 8/14 | 2/3 |
-| After fixing short alphanumeric identifiers | 16/20 | 16/20 | 9/14 | 2/3 |
+| Version, limit 6 | Targets recovered | Precision | Complete answerable sets | Exact answerable sets | Correct empty results |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.4.0 default | 16/20 | 16/21 | 11/14 | 8/14 | 2/3 |
+| 0.3.0 default | 16/20 | 16/20 | 11/14 | 9/14 | 2/3 |
 
-A three-character parcel number was being rejected by a length threshold. Giving mixed letters and numbers the same weight as longer identifiers recovered both the collection notice and the pickup. The second row includes this change made after inspecting the first run. We kept the questions and targets unchanged. No source names or test-specific vocabulary are part of the algorithm.
+The default in 0.4.0 recovered the same number of targets as 0.3.0 and returned one additional unrelated reference. Both versions returned nothing on three answerable questions. During 0.3 development, the first run recovered 14/20 targets. Inspecting that run exposed a length threshold that dropped a three-character parcel number. Fixing it recovered the collection notice and the pickup. We kept the questions and targets unchanged.
 
 A paraphrase of a lost-key question had almost no overlap with the note. Asking who gave someone a lamp returned records about a repair. Those records were related to the object but contained no answer. Treat a retrieved passage as a candidate to inspect.
 

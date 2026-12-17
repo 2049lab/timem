@@ -275,7 +275,6 @@ class Index:
         topic: str | None,
         *,
         request: str | None = None,
-        effort: str = "normal",
     ):
         r = item.ref
         lo, hi = stamp(since), stamp(item.at)
@@ -300,7 +299,7 @@ class Index:
             params.append(json.dumps((policy.name, *policy.read)))
         rows: Iterable[sqlite3.Row]
         if request is not None:
-            rows, _ = retrieval.rank(self.db, r.user, request, where, params, count, effort)
+            rows, _ = retrieval.rank(self.db, r.user, request, where, params, count)
         else:
             query = (
                 """SELECT s.user,s.stream,s.source,s.version,s.part,s.at,s.finish,s.topic,
@@ -330,8 +329,8 @@ class Index:
             item,
             policy,
             lambda *args: self._history(item, policy, *args),
-            recall=lambda query, names, since, count, effort: self._history(
-                item, policy, names, since, count, None, request=query, effort=effort
+            recall=lambda query, names, since, count: self._history(
+                item, policy, names, since, count, None, request=query
             ),
         )
         token = PROCESSING.set(True)

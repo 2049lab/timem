@@ -104,9 +104,15 @@ class Memory:
         user: str | None = None,
         streams: Iterable[Stream] = (),
         rebuild: bool = False,
+        similarity: retrieval.Similarity | None = None,
     ):
         if storage.PROCESSING.get():
-            raise RuntimeError("use Context.history inside processors")
+            raise RuntimeError(
+                "cannot access Memory inside a callback. Use Context in processors"
+            )
+        if similarity is not None and not callable(similarity):
+            raise TypeError("similarity must be a callable")
+        self._similarity = similarity
         self._bound = user is not None
         self._user = "default" if user is None else label(user)
         self._streams: dict[str, Stream] = {}
@@ -146,7 +152,7 @@ class Memory:
         scoped._user = user_id
         scoped._bound = True
         scoped._index = storage.Index(self._db, user_id, self._streams)
-        if not self._db.execute("SELECT 1 FROM cue_users WHERE user=?", (user_id,)).fetchone():
+        if not retrieval.indexed(self._db, user_id):
             scoped._initialize(False)
         return scoped
 
@@ -158,7 +164,7 @@ class Memory:
 
     def close(self) -> None:
         if storage.PROCESSING.get():
-            raise RuntimeError("cannot close memory inside processors")
+            raise RuntimeError("cannot close memory inside a callback")
         self._db.close()
 
     def _policy(self) -> str | None:
@@ -176,7 +182,9 @@ class Memory:
     @contextmanager
     def _transaction(self, *, write=False, initializing=False) -> Iterator[None]:
         if storage.PROCESSING.get():
-            raise RuntimeError("use Context.history inside processors")
+            raise RuntimeError(
+                "cannot access Memory inside a callback. Use Context in processors"
+            )
         self._db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         try:
             if not initializing:
@@ -443,6 +451,15 @@ class Memory:
             with storage.snapshot(self._db, self._user, self._streams, cutoff) as db:
                 yield db, cutoff
 
+    def _score(self, query: str, texts: tuple[str, ...]) -> list[float | None]:
+        """Keep the guard active through evaluation of lazy callbacks."""
+        assert self._similarity is not None
+        token = storage.PROCESSING.set(True)
+        try:
+            return list(islice(self._similarity(query, texts), len(texts) + 1))
+        finally:
+            storage.PROCESSING.reset(token)
+
     def _select(
         self,
         query: str,
@@ -452,7 +469,7 @@ class Memory:
         end: Time | None,
         as_of: Time | None,
         limit: int,
-        effort: str | None = None,
+        ranked: bool = False,
         literal_only: bool = False,
     ) -> tuple[list[Segment], bool]:
         _check_limit(limit)
@@ -473,7 +490,7 @@ class Memory:
             if stream is not None:
                 where += " AND s.stream=?"
                 params.append(label(stream))
-            if effort is None:
+            if not ranked:
                 literal = " AND instr(s.searchable,?)>0" if query else ""
                 sql = "SELECT s.* FROM segments s WHERE " + where + literal
                 sql += " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT ?"
@@ -486,19 +503,6 @@ class Memory:
                     or (len(query.split()) < 2 and len(retrieval.tokens(query)) < 2)
                 ):
                     return result, False
-                effort = "low"
-            elif (
-                query
-                and topic is None
-                and db.execute(
-                    "SELECT 1 FROM segments s WHERE " + where + " AND s.topic=? LIMIT 1",
-                    (*params, query),
-                ).fetchone()
-            ):
-                # Compatibility with recall("tag") in 0.2.
-                where += " AND s.topic=?"
-                params.append(query)
-                query = ""
             rows, clipped = retrieval.rank(
                 db,
                 self._user,
@@ -506,7 +510,8 @@ class Memory:
                 where,
                 params,
                 limit,
-                effort,
+                expand=ranked,
+                similarity=self._score if ranked and self._similarity is not None else None,
                 historical=storage.is_historical(db),
             )
             return [storage.segment(row) for row in rows], clipped
@@ -561,19 +566,16 @@ class Memory:
         end: Time | None = None,
         limit: int = 50,
         gap: timedelta = _GAP,
-        effort: str = "normal",
         budget: int | None = None,
     ) -> Story:
         """Recall related evidence in time order, with a character-bounded overview."""
         self = self._scope(user_id)
-        if effort not in ("low", "normal", "high"):
-            raise ValueError("effort must be low, normal or high")
         if budget is not None and (type(budget) is not int or budget < 1):
             raise ValueError("budget must be a positive character count")
-        rows, clipped = self._select(query, topic, stream, start, end, as_of, limit, effort)
-        overview, short = retrieval.summarize(
-            rows, query, budget or {"low": 800, "normal": 2000, "high": 6000}[effort]
+        rows, clipped = self._select(
+            query, topic, stream, start, end, as_of, limit, ranked=True
         )
+        overview, short = retrieval.summarize(rows, query, budget or 2000)
         return Story(query or topic or "", _episodes(rows, gap), clipped or short, overview)
 
     def trace(

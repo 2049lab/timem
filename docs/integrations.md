@@ -45,6 +45,42 @@ A call without `user_id` on a shared handle uses the default journal. References
 - Replaying a known revision with identical content returns its original reference, even after a later edit. An unchanged higher revision reuses the local version. A previously unseen older revision, conflicting retry or attempt to overwrite local edits raises `Conflict`. Give each key one writer.
 - Send an explicit tombstone for a removal. Missing rows in partial pages have no effect. A deleted key stays reserved. Prior originals and import receipts remain on disk. If revocation requires physical removal, use an isolated disposable database and discard it under your app's retention policy.
 
+## Keep each frame on its own clock
+
+Two frames from one shoot can be 71 seconds apart. Give each upstream entry a stable `source` and a separate `Change`. Keep mutable grouping in `data`. Pass the existing caption as `text` so the image processor can index it directly without opening the file or running recognition again.
+
+```python
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from timem import Change, Memory
+
+start = datetime(2025, 5, 3, 8, tzinfo=timezone.utc)
+
+def frame(key, offset, caption):
+    at = start + timedelta(seconds=offset)
+    return Change("image", key, 1, at=at, observed_at=at + timedelta(seconds=2),
+                  text=caption, uri=f"media:{key}", data={"group": "harbor"})
+
+early = frame("f31", 0, "Empty pier.")
+late = frame("f32", 71, "A canoe arrives.")
+with Memory(user="reader") as m:
+    first, second = m.ingest([early, late])
+    minute = start + timedelta(minutes=1)
+    assert [s.ref for s in m.search(as_of=minute)] == [first]
+    assert [s.ref for s in m.search(start=minute)] == [second]
+
+    correction = replace(late, revision=2, observed_at=start + timedelta(minutes=5),
+                         text="A kayak arrives.", data={"group": "kayaks"})
+    revised, = m.ingest([correction])
+    assert m.search(as_of=start + timedelta(minutes=2))[0].ref == second
+    assert m.search("kayak")[0].ref == revised
+    assert m.get(revised).at == m.get(second).at
+```
+
+Here each caption became available two seconds after capture. Set `observed_at` to the actual availability time in your feed. The `as_of` cutoff limits what was known then. The `start` filter selects events by capture time. All findings from one `Event` share its time interval. A `locator` only points into the original, even if it contains a timecode.
+
+Sending `deleted=True` preserves prior revisions for historical reads. For access revocation, the host must stop serving the affected scope, discard its projections and cached answers, and rebuild in isolation using only authorized originals. Keep the old journal inaccessible to that audience.
+
 ## Return evidence
 
 `to_json` encodes stories, timelines, search results, traces and exact events as JSON strings with UTC timestamps. Stories include the overview, source references and episodes. For a small model prompt, send only `story.overview`. Its character budget does not limit the full serialized result. Keep references available for an authenticated drill-down. Segments retain turn locators and dependency links. Use `m.trace(segment)` for earlier evidence, then `m.get(ref)` for an original. Pass the same `as_of` to all three historical reads.

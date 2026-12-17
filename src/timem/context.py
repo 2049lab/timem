@@ -12,7 +12,7 @@ from .model import Event, Finding, Hint, Link, Stream, label
 
 Rows = Iterable[tuple[Hint, set[str], datetime]]
 Lookup = Callable[[tuple[str, ...], datetime, int, Optional[str]], Rows]
-Recall = Callable[[str, tuple[str, ...], datetime, int, str], Rows]
+Recall = Callable[[str, tuple[str, ...], datetime, int], Rows]
 
 
 class Context:
@@ -63,13 +63,10 @@ class Context:
         streams: str | Iterable[str] | None = None,
         within: timedelta | None = None,
         limit: int | None = None,
-        effort: str = "normal",
     ) -> tuple[Hint, ...]:
         """Rank eligible earlier segments using the same scope and budget as history."""
         if not isinstance(query, str) or not query.strip() or "\0" in query:
             raise ValueError("expected a nonempty query")
-        if effort not in ("low", "normal", "high"):
-            raise ValueError("effort must be low, normal or high")
         lookup = self._recall
         if lookup is None:
             raise RuntimeError("recall is unavailable in this context")
@@ -77,7 +74,7 @@ class Context:
             streams,
             within,
             limit,
-            lambda names, since, count: lookup(query, names, since, count, effort),
+            lambda names, since, count: lookup(query, names, since, count),
         )
 
     def _citations(self, finding: Finding) -> tuple[Link, ...]:

@@ -1,4 +1,4 @@
-"""Recall by cue, then reopen the most useful evidence. No model or global corpus stats."""
+"""Recall by cue, then reopen the most useful evidence. Only visible evidence affects rank."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sqlite3
 import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 from .model import Segment, instant, stamp
 
@@ -36,38 +36,47 @@ _SIGNALS = re.compile(
     r"first|goal|initial\w*|decision|trigger|turn)\b|因为|由于|决定|改为|改成|改用|原先|最初|原来|取消|改期|失败|放弃|转向",
     re.I,
 )
-_DEPTH = {"low": 0, "normal": 1, "high": 2}
+Similarity = Callable[[str, tuple[str, ...]], Iterable[Optional[float]]]
 
 
 def _latin(word: str) -> str:
-    if re.fullmatch("[a-z]{5,}", word):
-        if word.endswith("ies"):
-            return word[:-3] + "y"
-        if word.endswith("s") and not word.endswith(("ss", "us", "is")):
-            return word[:-1]
+    """Conflate common inflections, leaving numbers and mixed codes intact."""
+    if len(word) < 4 or not (word.isascii() and word.isalpha()):
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("s") and not word.endswith(("is", "us", "ss")):
+        word = word[:-1]
+    if word.endswith("ing") and len(word) > 5:
+        word = word[:-3]
+        if word[-1] == word[-2] and word[-1] not in "lsz":
+            word = word[:-1]
+    elif word.endswith("ed") and len(word) > 4:
+        word = word[:-2]
+    if word.endswith("e") and len(word) > 3 and not word.endswith("ee"):
+        word = word[:-1]
     return word
 
 
-def tokens(text: str) -> tuple[str, ...]:
-    """English words and overlapping CJK pairs. Preserve first occurrence order."""
-    terms: dict[str, None] = {}
+def _terms(text: str) -> Iterator[str]:
     for match in _CJK.finditer(unicodedata.normalize("NFKC", text).casefold()):
         word = match[0]
         if "\u3040" <= word[0] <= "\u9fff":
             for part in _BREAK.split(word):
                 for j in range(len(part) - 1):
-                    terms[part[j : j + 2]] = None
+                    yield part[j : j + 2]
         elif word not in _STOP and (len(word) > 1 or word.isdigit()):
-            terms[_latin(word[:64])] = None
-    return tuple(terms)
+            yield _latin(word[:64])
+
+
+def tokens(text: str) -> tuple[str, ...]:
+    """Distinct terms, preserving first occurrence order."""
+    return tuple(dict.fromkeys(_terms(text)))
 
 
 def _keys(text: str) -> str:
-    keys = tokens(text)
-    # Keep the beginning and end of oversized documents. All text remains in search().
-    if len(keys) > 256:
-        keys = keys[:128] + keys[-128:]
-    return json.dumps(("", *keys), ensure_ascii=False)
+    # Bound reads, not coverage. A unique clue inside a long record must remain reachable.
+    return json.dumps(("", *tokens(text)), ensure_ascii=False)
 
 
 def setup(db: sqlite3.Connection) -> None:
@@ -77,7 +86,7 @@ def setup(db: sqlite3.Connection) -> None:
           user TEXT, token TEXT, finish TEXT, stream TEXT, source TEXT, part INTEGER, until TEXT,
           PRIMARY KEY(user,token,finish,stream,source,part,until)
         ) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS cue_users (user TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS cue_users (user TEXT PRIMARY KEY, format INTEGER DEFAULT 0);
         CREATE TEMP TRIGGER index_segment AFTER INSERT ON main.segments BEGIN
           INSERT INTO cues SELECT NEW.user, value, NEW.finish, NEW.stream, NEW.source, NEW.part, ''
           FROM json_each(timem_keys(NEW.searchable));
@@ -101,14 +110,27 @@ def setup(db: sqlite3.Connection) -> None:
 
 
 def migrate(db: sqlite3.Connection, user: str) -> None:
-    """Index a pre-0.3 journal once, without invoking its processors."""
-    if db.execute("INSERT OR IGNORE INTO cue_users VALUES (?)", (user,)).rowcount:
+    """Reindex live and retired projections together, without calling processors."""
+    if not any(r[1] == "format" for r in db.execute("PRAGMA table_info(cue_users)")):
+        db.execute("ALTER TABLE cue_users ADD COLUMN format INTEGER DEFAULT 0")
+    if indexed(db, user):
+        return
+    db.execute("DELETE FROM cues WHERE user=?", (user,))
+    for table, until in (("segments", "''"), ("retired_segments", "s.until")):
         db.execute(
-            """INSERT OR IGNORE INTO cues
-        SELECT s.user, k.value, s.finish, s.stream,s.source,s.part,''
-        FROM segments s, json_each(timem_keys(s.searchable)) k WHERE s.user=?""",
+            f"""INSERT INTO cues
+            SELECT s.user,k.value,s.finish,s.stream,s.source,s.part,{until}
+            FROM {table} s,json_each(timem_keys(s.searchable)) k WHERE s.user=?""",
             (user,),
         )
+    db.execute("INSERT OR REPLACE INTO cue_users VALUES (?,1)", (user,))
+
+
+def indexed(db: sqlite3.Connection, user: str) -> bool:
+    return (
+        db.execute("SELECT 1 FROM cue_users WHERE user=? AND format=1", (user,)).fetchone()
+        is not None
+    )
 
 
 def _key(row):
@@ -153,6 +175,90 @@ def related(a: Segment, b: Segment) -> bool:
     )
 
 
+def _speaker(text: str) -> str:
+    match = re.match(r"^([\w .'-]{1,32})[:：]\s*", text)
+    return match[1].strip().casefold() if match else ""
+
+
+def _blend(scores, keys, values):
+    """Fuse on the same scale. Constant or absent signals leave lexical order alone."""
+    values = list(values)
+    if len(values) != len(keys):
+        raise ValueError("similarity must return one score per passage")
+    extra = {k: float(v) for k, v in zip(keys, values) if v is not None}
+    if not all(math.isfinite(v) for v in extra.values()):
+        raise ValueError("similarity scores must be finite")
+    if not extra:
+        return False
+    high, low = max(extra.values()), min(extra.values())
+    if high == low and (high <= 0 or len(keys) == len(extra) > 1):
+        return False
+    scale = max(scores.values(), default=1.0)
+    for k, v in extra.items():
+        fraction = (v - low) / (high - low) if high != low else 1.0
+        if fraction > 0:
+            scores[k] = scores.get(k, 0.0) + scale * fraction
+    return True
+
+
+def _lexical(terms, candidates, words, frequency, size):
+    weights = {t: math.log((size + 1) / (frequency[t] + 0.5)) for t in terms}
+    lengths = {k: sum(words[k].values()) for k in candidates}
+    average = sum(lengths.values()) / max(1, len(candidates)) or 1.0
+
+    def direct(k):
+        penalty = 1.3 * (0.75 + 0.25 * lengths[k] / average)
+        return sum(
+            weights[t] * words[k][t] / (words[k][t] + penalty) for t in terms if t in words[k]
+        )
+
+    raw = {k: direct(k) for k in candidates}
+    best = max(raw.values(), default=0.0)
+    scores = {
+        k: v
+        for k, v in raw.items()
+        if v >= best * 0.10 and (len(terms) <= 3 or sum(words[k][t] for t in terms) >= 2)
+    }
+    return raw, scores
+
+
+def _bridge(left, right, overlap, first, second, frequency):
+    """Prefer a shared identifier. A common phrase needs more corroboration."""
+    strong = sum(_strength(t) for t in sorted(overlap))
+    if not overlap & first & second:
+        ordinary = all(t.isascii() and t.islower() for t in overlap) and not (
+            overlap & (first | second)
+        )
+        sparse = 3 * len(overlap) < len(left.keys() | right.keys())
+        if strong < 1.8 or (ordinary and len(overlap) == 2 and sparse):
+            return 0.0
+    return min(0.21, 0.10 + strong * 0.03) / math.sqrt(max(1, frequency - 1))
+
+
+def _exchange(db, where, params, row):
+    """Only adjacent, non-overlapping turns in the same visible stream."""
+    if len(row["text"]) > 512 or row["status"] != "ready":
+        return
+    who = _speaker(row["text"])
+    if not who and not row["text"].rstrip().endswith(("?", "？")):
+        return
+    for op, direction in (("<", "DESC"), (">", "ASC")):
+        neighbor = db.execute(
+            f"SELECT s.* FROM segments s WHERE {where} AND s.stream=? AND s.finish{op}?"
+            f" ORDER BY s.finish {direction},s.source {direction},s.part {direction} LIMIT 1",
+            (*params, row["stream"], row["finish"]),
+        ).fetchone()
+        if not neighbor or row["topic"] != neighbor["topic"] or neighbor["status"] != "ready":
+            continue
+        earlier, later = (neighbor, row) if op == "<" else (row, neighbor)
+        gap = instant(later["at"]) - instant(earlier["finish"])
+        if not timedelta(0) <= gap <= timedelta(minutes=5):
+            continue
+        other = _speaker(neighbor["text"])
+        if (who and other and who != other) or earlier["text"].rstrip().endswith(("?", "？")):
+            yield neighbor
+
+
 def rank(
     db: sqlite3.Connection,
     user: str,
@@ -160,14 +266,12 @@ def rank(
     where: str,
     params: list[Any],
     limit: int,
-    effort: str,
     *,
+    expand: bool = True,
+    similarity: Similarity | None = None,
     historical: bool = False,
 ) -> tuple[list[sqlite3.Row], bool]:
-    """Bound keyword lookups by depth. Apply the caller's scope before every top-k."""
-    if not isinstance(effort, str) or effort not in _DEPTH:
-        raise ValueError("effort must be low, normal or high")
-    depth = _DEPTH[effort]
+    """Score direct evidence, then let strong leads supply missing context."""
     terms = tokens(query)[:24]
     if not terms and query:
         # One CJK character cannot form a pair. Fall back to its literal text,
@@ -185,16 +289,16 @@ def rank(
     active = "coalesce(s.until,'')" if historical else "''"
     # Project the ordering columns too. This lets SQLite merge the two branches
     # of a historical view directly from their indexes instead of scanning it.
-    sql = f"""SELECT s.*,c.finish AS cf,c.stream AS cs,c.source AS ck,c.part AS cp
-        FROM cues c JOIN segments s ON
+    join = f""" FROM cues c JOIN segments s ON
         s.user=c.user AND s.stream=c.stream AND s.source=c.source AND s.part=c.part
         AND c.until={active} AND c.finish=s.finish
         WHERE c.user=? AND c.token=? AND {where}"""
+    sql = "SELECT s.*,c.finish AS cf,c.stream AS cs,c.source AS ck,c.part AS cp" + join
     order = " ORDER BY c.finish DESC,c.stream DESC,c.source DESC,c.part DESC LIMIT ?"
-    width = (8, 24, 64)[depth]
+    width = 64 if query else 24
     pool: dict[tuple, sqlite3.Row] = {}
-    words: dict[tuple, set[str]] = {}
-    identifiers: dict[tuple, set[str]] = {}
+    words: dict[tuple, Counter[str]] = {}
+    frequency: dict[str, int] = {}
     hits: dict[str, set] = {}
     clipped = False
 
@@ -202,8 +306,7 @@ def rank(
         key = _key(row)
         if key not in pool:
             pool[key] = row
-            words[key] = set(tokens(row["searchable"]))
-            identifiers[key] = _identifiers(row["text"])
+            words[key] = Counter(_terms(row["searchable"])) if terms else Counter()
         return key
 
     def lookup(term):
@@ -212,8 +315,14 @@ def rank(
             return hits[term]
         args = (user, term, *params)
         rows = list(db.execute(sql + order, (*args, width + 1)))
+        frequency[term] = len(rows)
         if len(rows) > width:
             clipped = True
+            if term:
+                frequency[term] = db.execute(
+                    "SELECT count(*) FROM (SELECT 1" + join + " LIMIT 1024)",
+                    args,
+                ).fetchone()[0]
             rows = rows[:width]
             # Thin old history geometrically. Always leave a path to its beginning.
             origin = instant(rows[0]["finish"])
@@ -224,9 +333,7 @@ def rank(
                     edge = stamp(origin - timedelta(hours=hours))
                 except OverflowError:
                     break
-                rows.extend(
-                    db.execute(sql + " AND c.finish<=?" + order, (*args, edge, 1 + depth))
-                )
+                rows.extend(db.execute(sql + " AND c.finish<=?" + order, (*args, edge, 2)))
         found = {remember(row) for row in rows}
         hits[term] = found
         return found
@@ -234,31 +341,21 @@ def rank(
     candidates = set()
     for term in terms or ("",):
         candidates.update(lookup(term))
-    if not candidates:
+    direct_clipped = clipped
+    if not candidates and similarity is None:
         return [], False
-    if not terms:
+    if not query:
         ordered = sorted(candidates, key=lambda k: (pool[k]["finish"], k), reverse=True)
         return _sample([pool[k] for k in ordered], limit), clipped or len(ordered) > limit
 
-    named = _identifiers(query)
-    weights = {
-        t: (1.8 if t in named else 1) * _strength(t) / math.sqrt(max(1, len(hits[t])))
-        for t in terms
-    }
-
-    def direct(k):
-        matched = words[k].intersection(terms)
-        return sum(weights[t] for t in terms if t in matched) * (1 + 0.16 * len(matched))
-
-    # For a detailed question, one stray word is weak evidence. A short cue
-    # (including a bare project name or a two-character word) remains sufficient.
-    if len(terms) > 3:
-        candidates = {k for k in candidates if len(words[k].intersection(terms)) >= 2}
-        if not candidates:
-            return [], False
-    raw = {k: direct(k) for k in candidates}
-    best = max(raw.values())
-    scores = {k: v for k, v in raw.items() if v >= best * 0.30}
+    # Scoped BM25. A rare term carries more weight. Repetition saturates and
+    # longer texts pay a small length penalty. Never consult global IDF.
+    size = db.execute(
+        "SELECT count(*) FROM (SELECT 1 FROM segments s WHERE " + where + " LIMIT 1024)", params
+    ).fetchone()[0]
+    raw, scores = _lexical(terms, candidates, words, frequency, size)
+    if not scores and similarity is None:
+        return [], False
 
     def priority(k):
         row = pool[k]
@@ -267,8 +364,9 @@ def rank(
     # Restore context by following shared cues in a few strong witnesses, never a
     # global nearest neighbour. Each extra hop loses weight and consumes probes.
     frontier = sorted(scores, key=priority, reverse=True)[:4]
-    for _ in range(depth):
-        probes = 12 + depth * 6
+    for _ in range(2 if expand else 0):
+        if not frontier:
+            break
         additions: Counter = Counter()
         for k in frontier:
             # A processor citation is a strong lead, still subject to all query filters.
@@ -286,41 +384,66 @@ def rank(
                     continue
                 neighbor = remember(row)
                 additions[neighbor] = max(additions[neighbor], scores[k] * 0.9)
-            anchors = [t for t in tokens(pool[k]["searchable"]) if t not in terms]
-            anchors.sort(key=lambda t: (t in identifiers[k], _strength(t)), reverse=True)
+            if len(scores) >= 12:
+                continue
+            identifiers = _identifiers(pool[k]["text"])
+            anchors = [t for t in words[k] if t not in terms]
+            anchors.sort(key=lambda t: (t in identifiers, _strength(t)), reverse=True)
             for cue in anchors[:6]:
-                if not probes or _strength(cue) < 0.8:
+                if _strength(cue) < 0.8:
                     continue
-                probes -= 1
                 linked = lookup(cue)
                 if len(linked) > 8:
                     continue
                 for neighbor in linked:
                     if neighbor == k or neighbor in scores:
                         continue
-                    overlap = (words[neighbor] & words[k]) - set(terms)
-                    strong = sum(_strength(t) for t in sorted(overlap))
-                    specific = overlap & identifiers[k] & identifiers[neighbor]
-                    # Two ordinary words in otherwise different accounts can
-                    # be an incidental phrase. Require corroboration in that case.
-                    ordinary = all(t.isascii() and t.islower() for t in overlap) and not (
-                        overlap & (identifiers[k] | identifiers[neighbor])
+                    overlap = (words[neighbor].keys() & words[k].keys()) - set(terms)
+                    confidence = _bridge(
+                        words[k],
+                        words[neighbor],
+                        overlap,
+                        identifiers,
+                        _identifiers(pool[neighbor]["text"]),
+                        len(linked),
                     )
-                    sparse = 3 * len(overlap) < len(words[k] | words[neighbor])
-                    if not specific and (
-                        strong < 1.8 or (ordinary and len(overlap) == 2 and sparse)
-                    ):
+                    if not confidence:
                         continue
-                    confidence = min(0.84, 0.40 + strong * 0.12) / math.sqrt(
-                        max(1, len(linked) - 1)
-                    )
                     additions[neighbor] = max(additions[neighbor], scores[k] * confidence)
         scores.update(additions)
         frontier = sorted(additions, key=priority, reverse=True)[:3]
 
+    if expand:
+        # A question and its reply often share little vocabulary. Let a short
+        # utterance lend context to its immediate neighbours, but never relay it.
+        support: Counter = Counter()
+        for k in sorted(scores, key=priority, reverse=True)[:16]:
+            for neighbor in _exchange(db, where, params, pool[k]):
+                support[remember(neighbor)] += scores[k] * 0.5
+        for k, v in support.items():
+            scores[k] = scores.get(k, 0.0) + v
+
+    blended = False
+    if similarity is not None:
+        before_model = clipped
+        # A semantic lead may have no literal overlap. Fill spare slots from
+        # the same time-scoped sample, never from raw events or global vectors.
+        shortlist = sorted(scores, key=priority, reverse=True)[:64]
+        if len(shortlist) < 64:
+            rest = (set(raw) | lookup("")) - set(shortlist)
+            shortlist.extend(
+                sorted(
+                    rest, key=lambda k: (raw.get(k, 0.0), pool[k]["finish"], k), reverse=True
+                )[: 64 - len(shortlist)]
+            )
+        if shortlist:
+            texts = tuple(pool[k]["text"] for k in shortlist)
+            blended = _blend(scores, shortlist, similarity(query, texts))
+        if not blended:
+            clipped = before_model
     ordered = sorted(scores, key=priority, reverse=True)
     # When reports repeat, keep the latest and give the beginning a place near the top.
-    if len(ordered) > 2 and limit >= 3 and (len(ordered) > limit or clipped):
+    if len(terms) == 1 and len(ordered) > 2 and direct_clipped and not blended:
         first = min((k for k in ordered if k in raw), key=lambda k: (pool[k]["finish"], k))
         if ordered[0] != first:
             ordered.remove(first)

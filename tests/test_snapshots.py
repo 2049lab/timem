@@ -207,9 +207,7 @@ def test_historical_cues_match_exact_projection_and_scope_before_ranking():
         m.delete(moved, user_id="one", observed_at=T + 6 * H)
 
         def find(word, hour, **scope):
-            return m.recall(
-                word, user_id="one", as_of=T + hour * H, effort="low", **scope
-            ).sources
+            return m.recall(word, user_id="one", as_of=T + hour * H, **scope).sources
 
         assert find("violet", 0) == (original,)
         assert not find("jasmine", 0)
@@ -234,3 +232,31 @@ def test_backdated_source_is_ranked_in_replay_only_after_observation():
         assert not m.recall("山谷", as_of=T + H).sources
         assert m.recall("荷花", as_of=T + 4 * H).sources == (late,)
         assert not m.recall("荷花").sources
+
+
+def test_reindex_includes_middle_of_active_and_retired_text_per_user(tmp_path):
+    path = tmp_path / "index.db"
+
+    def body(word):
+        return " ".join(
+            [*(f"left{i}" for i in range(300)), word, *(f"right{i}" for i in range(300))]
+        )
+
+    with Memory(path) as m:
+        old = m.add(body("lighthouse"), at=T, observed_at=T)
+        other = m.add(body("pelicans"), user_id="other", at=T, observed_at=T)
+        new = m.update(old, text=body("willow"), observed_at=T + H)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DELETE FROM cues")
+        db.execute("DROP TABLE cue_users")
+        db.execute("CREATE TABLE cue_users(user TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO cue_users VALUES ('default'),('other')")
+    with Memory(path) as m:
+        assert m.recall("lighthouse", as_of=T).sources == (old,)
+        assert m.recall("willow").sources == (new,)
+        assert not m.recall("lighthouse").sources
+        assert not m.recall("pelican").sources
+        assert m.recall("pelican", user_id="other").sources == (other,)
+        m.delete(new, observed_at=T + 2 * H)
+        assert m.recall("willow", as_of=T + H).sources == (new,)
+        assert not m.recall("willow").sources

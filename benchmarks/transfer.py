@@ -13,7 +13,6 @@ from timem import Memory
 
 END = "07 20:00"
 LIMIT = 6
-EFFORT = "high"
 
 
 def clock(value: str) -> datetime:
@@ -199,11 +198,11 @@ def ratio(hits: int, total: int) -> str:
 def main() -> None:
     correct = required = returned = 0
     answerable = complete = exact = abstained = missed = 0
-    print(f"Source retrieval, effort={EFFORT}, limit={LIMIT}")
+    print(f"Source retrieval, limit={LIMIT}")
     with Memory() as m:
         seed(m)
         for index, (cutoff, question, gold) in enumerate(CASES, start=1):
-            refs = m.recall(question, effort=EFFORT, as_of=clock(cutoff), limit=LIMIT).sources
+            refs = m.recall(question, as_of=clock(cutoff), limit=LIMIT).sources
             ids = [r.source if r.version == 1 else f"{r.source}@{r.version}" for r in refs]
             actual, expected = set(ids), set(gold)
             correct += len(expected & actual)

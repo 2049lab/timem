@@ -13,7 +13,7 @@
   <a href="https://github.com/2049lab/timem/blob/main/docs/zh.md">中文上手</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4">Watch in 40s</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/tree/main/examples">Examples</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/timem/blob/main/docs/benchmarks.md">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/timem/blob/main/docs/public.md">Benchmarks</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/blob/main/docs/integrations.md">App integration</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/blob/main/docs/architecture.md">Architecture</a>
 </p>
@@ -38,20 +38,20 @@ with Memory() as m:
     m.add([{"role": "user", "content": "QX31 replaces RX17."}])
     m.add("Kestrel applied with QX31.")
 
-    story = m.recall("What happened with Kestrel?", effort="high")
+    story = m.recall("What happened with Kestrel?")
     print(story.overview)
-    assert "too steep" in story.overview
+    assert "too steep" in m.get(story.sources[0]).text
 ```
 
 Only the last note says *Kestrel*. The conversation connects two permit numbers. Follow them back and the original problem comes into view.
 
-| Effort | What comes back | Default overview budget |
-| --- | --- | ---: |
-| `low` | Kestrel applied with QX31 | 800 characters |
-| `normal` · default | Also the message connecting QX31 to RX17 | 2,000 characters |
-| `high` | Also the reason RX17 was denied | 6,000 characters |
+```text
+Permit RX17 was denied because the ramp was too steep.
+user: QX31 replaces RX17.
+Kestrel applied with QX31.
+```
 
-Set `budget=500` to cap the overview independently. `story.sources` holds versioned references. `m.get(story.sources[0])` opens the first original. [Run the full example](https://github.com/2049lab/timem/blob/main/examples/untagged.py) to see a correction change the chain.
+The overview adds timestamps. `budget=500` caps its length without discarding source references. [Run the full example](https://github.com/2049lab/timem/blob/main/examples/untagged.py) to see a correction change the chain.
 
 Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://github.com/2049lab/timem/blob/main/docs/releasing.md)
 
@@ -59,9 +59,9 @@ Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. 
 
 - **Keep the original.** A stream processor turns a source into searchable segments. A segment can point to an exact message, frame or timecode. An unrecognized attachment stays pending.
 - **Compress at read time.** For frequent cues, keep recent detail, the oldest match and samples at progressively wider intervals. Older passages get fewer characters. Ask a more specific question to reopen details from the same originals.
-- **Follow a lead.** One or two further lookups can bring back evidence with shared identifiers, overlapping phrases or processor citations. Every lookup uses the same user and time filters. A shared phrase suggests a possible connection. Only recorded processor reads appear in `trace`.
+- **Follow a lead.** A question can bring back its reply. A permit number can lead to an earlier document. TiMem follows shared cues or processor citations for at most two steps. Every lookup uses the same user and time filters. A shared phrase suggests a possible connection. Only recorded processor reads appear in `trace`.
 
-The default engine matches words and character pairs and extracts passages. It can miss paraphrases, confuse namesakes or find related evidence that doesn't answer a question. It generates no facts. [How the index works](https://github.com/2049lab/timem/blob/main/docs/architecture.md) · [Connect a recognizer or model](https://github.com/2049lab/timem/blob/main/docs/processors.md)
+The default engine ranks words and character pairs with BM25 and extracts passages. A host can add a [local similarity scorer](https://github.com/2049lab/timem/blob/main/docs/bge.md) once when opening the journal. Retrieval can miss paraphrases, confuse namesakes or find related evidence that doesn't answer a question. It generates no facts. [How the index works](https://github.com/2049lab/timem/blob/main/docs/architecture.md) · [Connect a recognizer or model](https://github.com/2049lab/timem/blob/main/docs/processors.md)
 
 ## A report arrives two hours late
 
@@ -72,7 +72,7 @@ The crew wants to rehearse. At noon there is no wind test on file. At 14:00 a re
     <img src="https://raw.githubusercontent.com/2049lab/timem/main/docs/media/replay.gif" alt="A late wind test changes the review from Wait to Rehearse. Rewinding to 13:00 restores Wait." width="100%">
   </a>
   <br>
-  <a href="https://github.com/2049lab/timem/releases/download/v0.3.0/timem.mp4">Download the 40-second film</a> · <a href="https://github.com/2049lab/timem/tree/main/tools/film">Render it from Python</a>
+  <a href="https://github.com/2049lab/timem/releases/download/v0.4.0/timem.mp4">Download the 40-second film</a> · <a href="https://github.com/2049lab/timem/tree/main/tools/film">Render it from Python</a>
 </p>
 
 A stream can look back while interpreting an event. This review checks the previous two hours for a wind report. Even an empty lookup creates a dependency, so a late report can change the decision.
@@ -82,7 +82,7 @@ from datetime import timedelta
 from timem import Finding, Memory, Stream
 
 def review(event, ctx):
-    hits = ctx.recall("wind test", streams="bench", effort="low", limit=1)
+    hits = ctx.recall("wind test", streams="bench", limit=1)
     if not hits:
         return Finding("Wait")
     report = hits[0]
@@ -143,16 +143,19 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 | [Photo bursts](https://github.com/2049lab/timem/blob/main/examples/photos.py) | Separate overlapping albums and add a caption to an unprocessed frame. |
 | [App connector](https://github.com/2049lab/timem/blob/main/examples/connector.py) | Import pages atomically, retry old pages safely and pass JSON evidence to a [Swift reader](https://github.com/2049lab/timem/blob/main/examples/Trace.swift). |
 
-## What we measured
+## How often does it find all the evidence?
 
-| Offline check | Result | What it tests |
-| --- | --- | --- |
-| [Untagged development set](https://github.com/2049lab/timem/blob/main/docs/benchmarks.md) | 50/52 targets, 2 extras | Exact source versions across 28 Chinese and English questions. We used this set to improve ranking. |
-| [Separate everyday questions](benchmarks/transfer.py) | 16/20 targets, 4 extras | 17 new questions. First run found 14/20. We then fixed short alphanumeric identifiers. |
-| [Late evidence and replay](benchmarks/replay.py) | 1,024/1,024 | Expected decision and evidence path, live and historical. |
-| [A selective historical lookup](https://github.com/2049lab/timem/blob/main/docs/snapshots.md) | 10,000 → 0 processor calls | One correction in a 10,000-event journal, comparing 0.2 and 0.3. |
+**ALL@10** counts a question only when the ten selected sources include **every** annotated source. These runs cover all eligible questions. They score retrieval, before any answer is written.
 
-Both question sets use `effort="high"` and a six-segment limit. The scores measure evidence retrieval on small synthetic journals. [Methods, failures and commands](https://github.com/2049lab/timem/blob/main/docs/benchmarks.md)
+| Evidence unit | Questions | 0.3.0 | 0.4.0 | 0.4.0 + local BGE |
+| --- | ---: | ---: | ---: | ---: |
+| LongMemEval-S · session, both speakers | 470 | 83.83% | **92.13%** | 95.32% |
+| LoCoMo · session | 1,536 | 81.90% | **85.87%** | 87.11% |
+| LoCoMo · individual turn | 1,535 | 52.64% | **60.72%** | 64.50% |
+
+A whole conversation is easier to find than the precise line that matters. Wider retrieval can also add noise. On [17 everyday questions](https://github.com/2049lab/timem/blob/main/docs/benchmarks.md), the new default found the same 16 of 20 targets and returned one extra unrelated source.
+
+[Reproduce the runs, including held-out results](https://github.com/2049lab/timem/blob/main/docs/public.md) · [Test corrections and time travel](https://github.com/2049lab/timem/blob/main/docs/benchmarks.md) · [Inspect a 10,000-event replay](https://github.com/2049lab/timem/blob/main/docs/snapshots.md)
 
 ## API at a glance
 
@@ -168,7 +171,7 @@ Both question sets use `effort="high"` and a six-segment limit. The scores measu
 | `m.get(ref)` · `m.versions(ref)` | Open an exact original or inspect its revisions. |
 | `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
 
-All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping events in that snapshot. Exact topics remain available via `topic=`. A positional recall query equal to an existing topic preserves the 0.2 lookup.
+All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping events in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Upgrading from 0.3](https://github.com/2049lab/timem/blob/main/docs/releasing.md#upgrading-from-03)
 
 ## Before connecting an app
 

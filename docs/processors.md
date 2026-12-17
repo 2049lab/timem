@@ -75,8 +75,10 @@ def index_pages(event, ctx):
 catalog = Stream("catalog", "document", processor=index_pages)
 with Memory(streams=[catalog]) as m:
     m.add(stream="catalog", data={"collection": "prints", "sections": ["Ink", "Paper"]})
-    assert len(m.recall("prints").sources) == 1
+    assert len(m.recall(topic="prints").sources) == 1
 ```
+
+Use `m.recall(topic="prints")` to select the exact group. The positional argument in `m.recall(question)` is always a text query, even when the question matches a topic name. Combine both to look for evidence within a group, as in `m.recall("ink", topic="prints")`.
 
 An adapter can also call a real local recognizer. This factory accepts a function taking a URI and a guide and returning recognized text. An empty result falls back to the built-in behavior.
 
@@ -104,11 +106,11 @@ Processors run on ingestion, dependent replay, explicit rebuild and some histori
 | `ctx.history("bench", limit=1)` | Latest eligible bench segment |
 | `ctx.history(("crew", "bench"), topic=event.topic)` | Both streams, filtered by exact topic if supplied |
 | `ctx.history("*", within=timedelta(minutes=5))` | All permitted streams in a narrower window |
-| `ctx.recall("glaze", streams="notes", effort="low")` | Ranked matches from earlier notes |
+| `ctx.recall("glaze", streams="notes")` | Ranked matches from earlier notes |
 
 Set `Stream(read=("crew", "bench"))` to permit those streams plus the stream itself. The default allows only itself. `read=("*",)` explicitly permits every stream for that user. A disallowed named stream raises `PermissionError`. All calls share at most eight lookups and a total of `Stream.limit` returned hints (default 8, maximum 64). Set the limit to zero to disable history. The lookback defaults to one day.
 
-Both methods return frozen hints. `history` orders them newest first. `recall` uses local cue ranking. Its `effort` setting controls expansion from direct matches to related evidence. Use `low` for direct matches, `normal` for one hop or `high` for two. Both methods share the same read policy, time window, call count and hint budget.
+Both methods return frozen hints and share the same read policy, time window, call count and hint budget. `ctx.history()` orders hints newest first. `ctx.recall(question)` ranks local evidence and can follow shared cues and citations for up to two steps. It never invokes an application’s `similarity` callback.
 
 Hints carry a segment link, time bounds, topic, status and the first 512 characters of the segment text. They contain no original payload. Filter by status before relying on a hint. Only segments ending **before** this input starts are eligible. The earliest contributing event must begin inside the requested window. A reader must have access to every stream queried by an upstream processor, even if a query returned no matches. A prior all-stream query with unrestricted access therefore requires unrestricted access downstream.
 
@@ -143,6 +145,30 @@ with Memory(streams=[review]) as m:
 ```
 
 Omit `citations` to link all hints read during that invocation. Supply a tuple of their `.link` values to select supporting evidence, or `()` for none. A link the processor never read raises `ValueError` and rolls back the write. Each finding retains its own direct source. The full set of reads still governs permissions, lookback and recomputation even if a finding cites only one hint.
+
+## Score visible passages at query time
+
+Pass `Memory(similarity=compare)` to add a signal to the SDK’s local ranking. This example uses character similarity to handle a misspelled print technique. The same typo appears in a draft. The topic filter excludes that draft before scoring.
+
+```python
+from difflib import SequenceMatcher
+from timem import Memory
+
+def compare(query, passages):
+    assert set(passages) == {"lithograph", "woodcut"}
+    return [SequenceMatcher(None, query, text).ratio() for text in passages]
+
+with Memory(similarity=compare) as m:
+    target = m.add("lithograph", topic="prints")
+    m.add("woodcut", topic="prints")
+    m.add("lithgraph", topic="drafts")
+    story = m.recall("lithgraph", topic="prints", limit=1)
+    assert story.sources == (target,)
+```
+
+Only an application call to `m.recall(question)` with nonblank text and at least one visible candidate invokes the callback. It receives the question and a tuple of candidate texts after user, stream, topic and time filters. Return one finite score per passage in order, with higher values indicating closer matches. Use `None` for a passage you cannot score. Keep scoring self-contained. Calling back into `Memory` from this function raises `RuntimeError`.
+
+The callback can see more texts than the final `limit` allows. It scores a bounded candidate set, so it cannot recover a passage outside that set. If the function sends text to a service, that service receives both the question and candidate passages. Choose a provider allowed to see this data. The SDK never calls this function during ingestion, replay or `ctx.recall()`. For an example with a local encoder, see [the BGE guide](bge.md).
 
 ## Change a policy
 

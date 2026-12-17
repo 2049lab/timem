@@ -2,7 +2,7 @@
 
 把一次对话、一段录音、一组传感器采样记在各自的时间线上。需要回忆一件事时，先读阶段概览，再点到当时的对话、照片和修订记录。
 
-[40 秒原理视频](https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4) · [基准与复现](benchmarks.md) · [应用接入](integrations.md)
+[40 秒原理视频](https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4) · [本地评测](benchmarks.md) · [公开数据评测](public.md) · [应用接入](integrations.md)
 
 ## 安装与读写
 
@@ -30,39 +30,38 @@ with Memory() as m:
 
 `Memory()` 每次创建独立内存库。换成 `Memory("journal.db", user="reader")` 就能落盘。同一用户、同一条流里，稳定的 `source` 标识一份原始资料。相同内容重试会返回原引用，内容变化用 `update`。更新、删除需要当前版本的引用。旧引用仍能通过 `get` 查看，删除只在日志里加一条删除记录。
 
+从 0.3 升级时，请从应用和处理器中移除 `effort` 参数。传入旧参数将直接报错。每个用户首次打开旧库时会自动重建检索索引，原始记录和版本保留。[升级说明](releasing.md)
+
 ## 先试试不打标签的回忆
 
-最近一条记录里只有新的申请号。两次往前查，才能找到最初被退回的原因。
+只有最近的申请记录提到了项目名。问一次，看看能否从新申请号找到旧申请号，再追到最初被退回的原因。
 
 ```python
 from timem import Memory
 
-with Memory() as m:
-    m.add("申请 RX17 被退回，因为入口坡道太陡。", user_id="blue")
-    m.add([{"role": "user", "content": "新申请号 QX31 替换 RX17。"}], user_id="blue")
-    m.add("海岸步道提交了 QX31。", user_id="blue")
+with Memory(user="blue") as m:
+    first = m.add("申请 RX17 被退回，因为入口坡道太陡。")
+    change = m.add([{"role": "user", "content": "新申请号 QX31 替换 RX17。"}])
+    latest = m.add("海岸步道提交了 QX31。")
 
-    for effort in ("low", "normal", "high"):
-        story = m.recall("海岸步道", user_id="blue", effort=effort, budget=240)
-        print(effort, story.overview)
-    assert "坡道太陡" in story.overview
-    assert not m.recall("海岸步道", user_id="green").sources
-    print(m.get(story.sources[0], user_id="blue").text)
+    question = "海岸步道的进展如何？"
+    story = m.recall(question)
+    print(story.overview)
+    assert story.sources == (first, change, latest)
+    print(m.get(story.sources[0]).text)
 ```
 
-| 回想力度 | 本例能找到的内容 | 概览默认上限 |
-| --- | --- | ---: |
-| `low` | 步道申请 | 800 字符 |
-| `normal` 默认 | 加上两次申请之间的对话 | 2,000 字符 |
-| `high` | 再找到最初被退回的原因 | 6,000 字符 |
+`m.recall(question)` 先找与问题相关的片段，再按需要沿编号、共同线索和引用继续查找，最多追两步。本例从 QX31 找到 RX17，再找到坡道太陡的记录。结果按事件时间排列。
 
 `m.recall()` 不传问题时，先看近况和较早的节点。对经常出现的线索，近期保留细节，越远取样越疏，起点单独保留。输入一个更具体的问题，可以重新打开远处的记录。原文一直在，概览在读取时按需摘取。
 
-`limit` 控制最多选择多少片段。`budget` 限制 `overview` 的字符数，日期和换行也算在内。`truncated` 表示取样或摘录发生了裁剪。把概览交给模型时，应用仍可保留完整的 `episodes` 和来源 `sources`，按需回查。
+`limit` 控制最多选择多少片段。`overview` 默认最多 2,000 个字符，日期和换行也算在内。用 `budget` 调整上限。`truncated` 表示取样或摘录发生了裁剪。把概览交给模型时，应用仍可保留完整的 `episodes` 和来源 `sources`，按需回查。
 
 共享句柄每次调用都传入经过应用验证的 `user_id`，省略时访问默认分区。也可以用 `Memory(user="blue")` 绑定一个用户，之后不能切到其他人。数据库文件未加密，宿主负责身份验证和访问控制。
 
 ## 一次讨论里的两件事
+
+如果已经知道分组名，用 `m.recall(topic="灯会")` 精确筛选。`m.recall("灯会")` 把“灯会”当作查询词，也能找到其他分组里提到灯会的内容。两者可以一起用，例如 `m.recall("灯罩", topic="灯会")`。
 
 ```python
 from timem import Memory, Stream
@@ -80,7 +79,8 @@ with Memory(streams=[crew]) as m:
         {"text": "谁来做风测试？"},
     ]})
     m.add(stream="image", topic="灯会", uri="file:lamp.jpg")
-    story = m.recall("灯会")
+    story = m.recall(topic="灯会")
+    assert "带茶" not in story.overview
     print(story.overview)
     for segment in story.episodes[0].segments:
         for point in segment.points:
@@ -97,7 +97,7 @@ from datetime import timedelta
 from timem import Finding, Memory, Stream
 
 def decide(event, ctx):
-    checks = ctx.recall("风测试", streams="风测试", effort="low", limit=1)
+    checks = ctx.recall("风测试", streams="风测试", limit=1)
     if checks and checks[0].text == "风测试通过":
         return Finding("可安排彩排", citations=(checks[0].link,))
     return Finding("等待测试通过")
@@ -125,10 +125,18 @@ with Memory(streams=streams) as m:
 - `as_of` 限制当时可见的证据。查询参数 `start`、`end` 只筛选与窗口相交的事件。追溯历史片段时，给 `trace`、`get` 传入同一个 `as_of`。
 - `ctx.history()` 看本流，传流名或元组可看指定流，传 `"*"` 看允许的全部流。只读当前用户、严格早于本次输入开始的片段。一次处理共享读取额度。
 - `ctx.recall()` 与 `ctx.history()` 共享权限、时间窗和额度。前者按相关性查，后者按时间查。用 `citations` 只展示有用的证据。即使某个查询一条都没查到，回填也能触发重算。
-- `timeline` 默认按共享内容、引用和两小时间隔分组。同时发生的两件事可以分开。可选的 `topic` 用于已知分类，传入与已有话题完全相同的查询词时兼容旧版行为。
+- `timeline` 默认按共享内容、引用和两小时间隔分组。同时发生的两件事可以分开。
 - `search` 优先匹配原文，多词查询未命中时会尝试直接线索。要求严格包含子串时用 `literal=True`。
 - 检索使用词、相邻汉字和编号等本地线索。换种说法可能漏掉，重名也可能带回无关记录。相关片段只表示值得查看。`trace` 单独追溯处理器的实际引用。
 - 正常写入保留每个判断的生效区间。回填观测时间、迁移旧库、重建处理规则及部分批次的中间时点，仍可能需要用当前代码回放。
+
+## 可选的相似度打分
+
+当提问和记录的措辞差异很大时，可以用 `Memory(similarity=score)` 接入自己的打分函数。`score(question, passages)` 按原顺序为每个候选片段返回一个有限数值，分数越高表示越相关。返回 `None` 可以跳过单个片段。
+
+只有应用调用 `m.recall(question)`、问题包含非空白字符且存在可见候选时，函数才会收到问题和候选文本。用户、话题、流和时间范围在打分前生效。处理器的 `ctx.recall(question)` 不会触发打分函数。
+
+候选数量可能超过最终返回的 `limit`。打分函数内不能再次调用 `Memory`。使用外部服务前，先确认它有权接收这些文本。可参考[本地打分示例](processors.md)和 [BGE 英文模型接入指南](bge.md)。
 
 ## 接入已有应用
 
@@ -143,7 +151,7 @@ with Memory(user="reader") as m:
                    text="换了宽底灯罩", topic="灯会")]
     refs = m.ingest(page)
     assert m.ingest(page) == refs
-    story = json.loads(to_json(m.recall("灯会")))
+    story = json.loads(to_json(m.recall(topic="灯会")))
     print(story["overview"])
 ```
 

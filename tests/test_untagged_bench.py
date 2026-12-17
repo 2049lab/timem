@@ -52,13 +52,10 @@ def test_score_charges_wrong_versions_and_false_positives():
 def test_untagged_retrieval_stays_selective_and_follows_bridges():
     with Memory() as memory:
         suite["ingest"](memory)
-        low = suite["evaluate"](memory, "low")
-        high = suite["evaluate"](memory, "high", details=True)
-        # Broad regression floors leave room to trade precision against coverage.
-        assert low["hits"] >= 40 and low["false_positives"] <= 4
-        assert high["hits"] >= 46 and high["false_positives"] <= 5
-        assert high["groups"]["bridge"]["hits"] >= 9
-        assert min(low["correct_abstentions"], high["correct_abstentions"]) >= 3
+        result = suite["evaluate"](memory, details=True)
+        assert result["hits"] >= 46 and result["false_positives"] <= 4
+        assert result["groups"]["bridge"]["hits"] >= 9
+        assert result["correct_abstentions"] >= 3
 
 
 def test_every_retrieved_version_was_visible_at_the_requested_time():
@@ -66,6 +63,6 @@ def test_every_retrieved_version_was_visible_at_the_requested_time():
         suite["ingest"](memory)
         for case in suite["CASES"]:
             cutoff = suite["when"](case.cutoff)
-            for ref in suite["retrieve"](memory, case, "high"):
+            for ref in suite["retrieve"](memory, case):
                 head = memory.versions(ref, as_of=cutoff)[-1]
                 assert head.ref == ref and not head.deleted

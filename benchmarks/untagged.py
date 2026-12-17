@@ -219,15 +219,13 @@ def targets(case):
     return gold
 
 
-def retrieve(m, case, method):
+def retrieve(m, case, method="auto"):
     cutoff = when(case.cutoff)
     if method in ("search", "keyword"):
         text = case.question if method == "search" else case.keyword
         refs = [s.ref for s in m.search(text, limit=6, as_of=cutoff)]
-    elif method == "legacy":
+    elif method in ("auto", "legacy"):
         refs = m.recall(case.question, limit=6, as_of=cutoff).sources
-    elif method in ("low", "normal", "high"):
-        refs = m.recall(case.question, effort=method, limit=6, as_of=cutoff).sources
     else:
         raise ValueError(method)
     if len(refs) > 6:
@@ -257,7 +255,7 @@ def score(pairs):
     }
 
 
-def evaluate(m, method, details=False):
+def evaluate(m, method="auto", details=False):
     pairs = [(targets(case), retrieve(m, case, method)) for case in CASES]
     summary = score(pairs)
     if details:
@@ -285,11 +283,12 @@ if __name__ == "__main__":
         "--details", action="store_true", help="include per-group results and errors"
     )
     args = cli.parse_args()
-    if ("effort" in inspect.signature(Memory.recall).parameters) == args.legacy:
-        cli.error("use --legacy with timem-core 0.2.0 only, and omit it on 0.3")
+    legacy_sdk = "query" not in inspect.signature(Memory.recall).parameters
+    if legacy_sdk != args.legacy:
+        cli.error("use --legacy only with timem-core 0.2.0")
     with Memory() as memory:
         ingest(memory)
-        methods = ("legacy", "search", "keyword") if args.legacy else ("low", "normal", "high")
+        methods = ("legacy", "search", "keyword") if args.legacy else ("auto",)
         print(
             json.dumps(
                 {

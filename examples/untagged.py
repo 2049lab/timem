@@ -28,16 +28,12 @@ with Memory(user="reader") as m:
     application = m.add("Kestrel applied with QX31.", at=now, observed_at=now)
 
     question = "What happened with Kestrel?"
-    for effort, expected in (
-        ("low", (application,)),
-        ("normal", (thread, application)),
-        ("high", (origin, thread, application)),
-    ):
-        story = m.recall(question, effort=effort, budget=300)
-        print(effort, story.overview, sep="\n")
-        assert story.sources == expected
-        assert "dinner" not in story.overview
-        assert len(story.overview) <= 300
+    # One question follows QX31 back through RX17 to the original refusal.
+    story = m.recall(question)
+    print(story.overview)
+    assert story.sources == (origin, thread, application)
+    assert "dinner" not in story.overview
+    assert len(story.overview) <= 2000
 
     reply = story.episodes[1].segments[0].points[1]
     assert reply.locator == "$.messages[1].content"
@@ -45,5 +41,5 @@ with Memory(user="reader") as m:
 
     # Correct the bridge without overwriting what the team knew earlier.
     m.update(thread, messages=["QX31 replaced YT52."], observed_at=now + day)
-    assert origin not in m.recall(question, effort="high").sources
-    assert origin in m.recall(question, effort="high", as_of=now).sources
+    assert origin not in m.recall(question).sources
+    assert origin in m.recall(question, as_of=now).sources

@@ -123,16 +123,14 @@ def test_ranked_and_recent_reads_share_requirements_and_budget():
 
     ctx = _reader(rows)
     recent = ctx.history("notes", limit=1)
-    ranked = ctx.recall("clay", streams="*", within=H, limit=20, effort="high")
+    ranked = ctx.recall("clay", streams="*", within=H, limit=20)
     assert len(recent) == 1 and len(ranked) == 2
     assert ctx.history("notes") == ctx.recall("clay") == ()
-    assert requests == [(("notes",), T, 1, None), ("clay", ("checks", "notes"), T, 2, "high")]
+    assert requests == [(("notes",), T, 1, None), ("clay", ("checks", "notes"), T, 2)]
     with pytest.raises(PermissionError):
         ctx.recall("clay", streams="private")
     with pytest.raises(ValueError):
         ctx.recall("clay", within=2 * H)
-    with pytest.raises(ValueError):
-        ctx.recall("clay", effort="unknown")
     with pytest.raises(ValueError):
         ctx.recall("   ")
     ctx.history()

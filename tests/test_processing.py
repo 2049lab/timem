@@ -115,10 +115,10 @@ def test_episodes_join_by_topic_and_time_not_by_adjacency():
         m.add("x", at=T)
         m.add("y", at=T)
         assert len(m.timeline(gap=H)) == 5
-        story = m.recall("hike", gap=H)
+        story = m.recall(topic="hike", gap=H)
         assert [e.summary for e in story.episodes] == ["a / c / d", "e"]
         assert story.sources[0] == r and not story.truncated
-        short = m.recall("hike", limit=2)
+        short = m.recall(topic="hike", limit=2)
         assert short.truncated and [e.summary for e in short.episodes] == ["d", "e"]
         assert len(m.timeline(topic="hike", gap=10 * H)) == 1
         with pytest.raises(ValueError):
