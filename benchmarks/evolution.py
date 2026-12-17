@@ -357,10 +357,16 @@ def evaluate(memory: Memory, details=False) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--details", action="store_true", help="include per-query predictions")
+    parser.add_argument("--mlx", metavar="PATH", help="optional local MLX model for writes")
     args = parser.parse_args()
+    options = {}
+    if args.mlx:
+        from timem import Model
+
+        options["model"] = Model.mlx(args.mlx)
     if fingerprint() != SHA256:
         raise SystemExit("Evolution fixture changed. Scores are no longer comparable.")
-    with Memory() as memory:
+    with Memory(**options) as memory:
         ingest(memory)
         print(json.dumps(evaluate(memory, args.details), ensure_ascii=False, indent=2))
 

@@ -74,6 +74,35 @@ with Memory() as m:
 
 [事件归组和跨日延续](evaluation.md) · [真实传感器补录](hapt.md) · [从事件定位原会话](events.md)
 
+## 把照片、录音和后续变化连起来
+
+在 Apple 芯片的 Mac 上可以用 MLX 跑本地视觉语言模型，语音转写可以用 CPU。先按[视觉模型指南](models.md)和[语音指南](speech.md)下载权重。下面的函数接收权重目录、照片和录音字节。
+
+```sh
+python -m pip install 'timem-core[mlx,speech]'
+```
+
+```python
+from timem import Memory, Model, Recognizer
+
+def record(vision_dir, speech_dir, jpeg, wav):
+    model = Model.mlx(vision_dir)
+    asr = Recognizer.whisper(speech_dir)
+    with Memory(model=model, recognizers={"transcript": asr}) as m:
+        photo = m.add(stream="image", content=jpeg, at="2025-04-01T12:00:00Z")
+        m.add(stream="audio", content=wav, want=("transcript",),
+              at="2025-04-01T12:05:00Z")
+        m.add("The blue circle on white became the book cover.", at="2025-04-03T10:00:00Z")
+        for story in m.memories():
+            for episode in story.episodes:
+                print(episode.phase, episode.interpretation)
+        return m.memories(), m.content(photo)
+```
+
+假设照片里有一个白底蓝圆。第一天，视觉模型给出图注，Whisper 把讨论转成文字。两天后，笔记说这个图案成了书封。写入笔记时，语言模型最多看到 16 条允许读取的历史片段，提出“延续哪一条、情况是否有变化”。程序检查时间、来源和内容线索，再决定能否并入一段经历。原图、转写、笔记和判断分开保存。更正笔记后，用 `as_of` 仍能查看更正前的版本。读取时无需调用模型。
+
+如果只需要图注，可以用 `Memory(recognizers={"caption": model.caption})`，写图时传 `want=("caption",)`，归组仍走本地规则。上游已有图注或转写时，传入 `data` 即可复用。模型可能把不同的事串在一起。我们在双语日志上用 4B 找回了 71 对额外的跨日关联，也多误合了 63 对。具体数据见[模型实测与失败案例](model-evaluation.md)。
+
 ## 先试试不打标签的回忆
 
 只有最近的申请记录提到了项目名。问一次，看看能否从新申请号找到旧申请号，再追到最初被退回的原因。

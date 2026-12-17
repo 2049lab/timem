@@ -116,8 +116,17 @@ class Input:
         data = self.data.copy()
         if event.text:
             data["text"] = event.text
+        want = self.want
+        if (
+            not want
+            and content is not None
+            and kind == "image"
+            and "caption" in models
+            and not event.text
+        ):
+            want = ("caption",)
         result = media.enrich(
-            kind, data, content=content, want=self.want, recognizers=models, cache=cached
+            kind, data, content=content, want=want, recognizers=models, cache=cached
         )
         if event.text:
             if "text" in self.data:

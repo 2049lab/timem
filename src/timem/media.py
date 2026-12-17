@@ -13,6 +13,7 @@ import wave
 from copy import deepcopy
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
 from statistics import fmean, median, pstdev
 from typing import Any, Callable, Iterable, Mapping
 
@@ -35,6 +36,50 @@ class Recognizer:
         if not callable(self.run) or isinstance(self.requires, str):
             raise TypeError("expected a callable and a sequence of input names")
         object.__setattr__(self, "requires", tuple(label(k) for k in self.requires))
+
+    @classmethod
+    def whisper(
+        cls, path: str | Path, *, language: str | None = None, version: str | None = None
+    ) -> Recognizer:
+        """Transcribe audio bytes on CPU with a local faster-whisper model directory."""
+        folder = Path(path).resolve(strict=True)
+        if not folder.is_dir():
+            raise ValueError("expected a local faster-whisper model directory")
+        # A missing tokenizer would trigger a separate download even in local-only mode.
+        for name in ("model.bin", "config.json", "tokenizer.json"):
+            if not (folder / name).is_file():
+                raise FileNotFoundError(folder / name)
+        if language is not None:
+            label(language)
+        if version is not None:
+            label(version)
+        engine = import_module("faster_whisper")
+        settings = dict(device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+        decoding = dict(
+            language=language,
+            temperature=0.0,
+            beam_size=5,
+            condition_on_previous_text=False,
+            vad_filter=False,
+        )
+        if version is None:
+            params = [getattr(engine, "__version__", None), settings, decoding]
+            digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode())
+            for file in sorted(folder.iterdir()):
+                if file.suffix in {".bin", ".json", ".txt"} and file.is_file():
+                    digest.update(file.name.encode())
+                    digest.update(file.stat().st_size.to_bytes(8, "big"))
+                    with file.open("rb") as source:
+                        for block in iter(lambda: source.read(1024 * 1024), b""):
+                            digest.update(block)
+            version = "whisper/" + digest.hexdigest()
+        model = engine.WhisperModel(str(folder), **settings)
+
+        def transcribe(raw: bytes) -> str | None:
+            parts, _ = model.transcribe(io.BytesIO(raw), **decoding)
+            return " ".join(part.text.strip() for part in parts).strip() or None
+
+        return cls(version, transcribe)
 
 
 class _Unavailable(Exception):

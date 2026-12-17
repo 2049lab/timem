@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "timem-core"
-version = "0.5.0"
+version = "0.6.0"
 description = "Multimodal temporal memory for Python, with evolving episodes and versioned evidence"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,8 @@ classifiers = [
 
 [project.optional-dependencies]
 image = ["Pillow>=10.4"]
+mlx = ["mlx-vlm>=0.8.5,<0.9"]
+speech = ["faster-whisper>=1.2.1,<2", "av>=11,<19"]
 
 [project.urls]
 Source = "https://github.com/2049lab/timem"

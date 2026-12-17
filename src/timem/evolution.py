@@ -11,7 +11,8 @@ from datetime import timedelta
 from typing import Iterable, Iterator
 
 from . import retrieval
-from .model import Episode, Link, Segment, Story, instant, stamp
+from .inference import Judge
+from .model import Episode, Interpretation, Link, Ref, Segment, Story, instant, stamp
 
 GAP = timedelta(hours=2)
 
@@ -23,7 +24,7 @@ CREATE TABLE IF NOT EXISTS steps (
     user TEXT, stream TEXT, source TEXT, part INTEGER, version INTEGER,
     finish TEXT, memory TEXT, episode TEXT, phase TEXT, words TEXT,
     opening TEXT, turning TEXT, latest TEXT, reading TEXT,
-    since TEXT, until TEXT
+    since TEXT, until TEXT, decision TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS by_evidence ON steps(user,stream,source,part,until);
 CREATE INDEX IF NOT EXISTS by_memory ON steps(user,memory,until,finish);
@@ -142,7 +143,28 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
     return best
 
 
-def _write(db: sqlite3.Connection, s: Segment, since: str) -> None:
+def _resolve(
+    words: list[str], prior: sqlite3.Row | None, parent: sqlite3.Row | None
+) -> sqlite3.Row | None:
+    """Protect exact matches and require independent support for a proposed merge."""
+    local = set(words).intersection(json.loads(prior["words"])) if prior else set()
+    if any(w.startswith("@") or _CODE.fullmatch(w) for w in local):
+        return prior
+    if parent is not None:
+        old = set(json.loads(parent["words"]))
+        titles = {t for t in words if t.startswith("@")}
+        conflicting = (
+            titles and any(t.startswith("@") for t in old) and not titles.intersection(old)
+        )
+        if not conflicting and any(
+            not t.isascii() or len(t) >= 4 for t in old.intersection(words)
+        ):
+            return parent
+    # A single weak cue without model support can be a coincidence.
+    return prior if len(local) >= 2 else None
+
+
+def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None = None) -> None:
     words, value = _features(s)
     prior = _prior(db, s, words)
     ancillary = s.locator in ("$.acoustic", "$.visual", "$.frames", "$.motion")
@@ -152,6 +174,24 @@ def _write(db: sqlite3.Connection, s: Segment, since: str) -> None:
                              AND part=0 AND until=''""",
             (s.ref.user, s.ref.stream, s.ref.source),
         ).fetchone()
+    decision = None
+    state = ""
+    if judge and not (
+        s.topic
+        or value
+        or s.basis
+        or ancillary
+        or s.locator == "$.samples"
+        or s.status != "ready"
+    ):
+        result = judge.decide(db, s)
+        if result is not None:
+            parent, state = result
+            prior = _resolve(words, prior, parent)
+            link = None
+            if parent is not None and prior is not None and parent["memory"] == prior["memory"]:
+                link = [parent[k] for k in ("stream", "source", "version", "part")]
+            decision = json.dumps([judge.model.version, state, link], ensure_ascii=False)
     anchor = _id(s)
     memory = episode = anchor
     phase = "started"
@@ -159,7 +199,7 @@ def _write(db: sqlite3.Connection, s: Segment, since: str) -> None:
     line = f"{s.at:%Y-%m-%d}  " + (quote if len(quote) <= 180 else quote[:179] + "…")
     opening = latest = line
     turning = ""
-    tentative = s.status != "ready" or _HEDGE.search(s.text)
+    tentative = s.status != "ready" or state == "uncertain" or _HEDGE.search(s.text)
     if prior:
         memory = prior["memory"]
         head = db.execute(
@@ -170,11 +210,16 @@ def _write(db: sqlite3.Connection, s: Segment, since: str) -> None:
         opening, turning = head["opening"], head["turning"]
         if ancillary and head["phase"] != "pending":
             latest = head["latest"]
-        changed = value != head["reading"] if value else bool(_TURN.search(s.text))
+        changed = (
+            value != head["reading"]
+            if value
+            else state == "changed" or bool(_TURN.search(s.text))
+        )
         if value and tentative:
             value = head["reading"]
         same_window = s.at - instant(head["finish"]) <= GAP
         uncertain = head["phase"] in ("pending", "uncertain")
+        # A change within a conversation can be part of that same episode.
         split = (value and changed) or (bool(tentative) != uncertain)
         if same_window and not split:
             episode = head["episode"]
@@ -216,26 +261,38 @@ def _write(db: sqlite3.Connection, s: Segment, since: str) -> None:
             "SELECT * FROM steps WHERE user=? AND stream=? AND source=? AND part=? AND until=?",
             (*fields[:4], since),
         ).fetchone()
-        if old and old[1:-2] == fields:
+        if old and old[1:-3] == fields and old["decision"] == decision:
             since = old["since"]
             db.execute("DELETE FROM steps WHERE position=?", (old["position"],))
     cur = db.execute(
-        """INSERT INTO steps VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')""",
-        (*fields, since),
+        """INSERT INTO steps VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)""",
+        (*fields, since, decision),
     )
     db.executemany(
         "INSERT INTO anchors VALUES (?,?,?)", [(r.user, w, cur.lastrowid) for w in words[:32]]
     )
 
 
-def _fold(target: sqlite3.Connection, rows: Iterable[sqlite3.Row], since: str) -> None:
+def _fold(
+    target: sqlite3.Connection,
+    rows: Iterable[sqlite3.Row],
+    since: str,
+    judge: Judge | None = None,
+) -> None:
     from .storage import segment
 
     for row in rows:
-        _write(target, segment(row), since)
+        _write(target, segment(row), since, judge)
 
 
-def project(db: sqlite3.Connection, user: str, start: str, seen: str, lo: str) -> None:
+def project(
+    db: sqlite3.Connection,
+    user: str,
+    start: str,
+    seen: str,
+    lo: str,
+    judge: Judge | None = None,
+) -> None:
     """Append in the common case. Repair from the first affected event on an edit."""
     if lo < seen:
         db.execute("INSERT OR IGNORE INTO gaps VALUES(?,?,?)", (user, lo, seen))
@@ -251,17 +308,19 @@ def project(db: sqlite3.Connection, user: str, start: str, seen: str, lo: str) -
                 ORDER BY finish,stream,source,part""",
         args,
     )
-    _fold(db, rows, seen)
+    _fold(db, rows, seen, judge)
 
 
-def reset(db: sqlite3.Connection, user: str, seen: str) -> None:
+def reset(db: sqlite3.Connection, user: str, seen: str, judge: Judge | None = None) -> None:
     for table in ("anchors", "steps", "gaps"):
         db.execute(f"DELETE FROM {table} WHERE user=?", (user,))
-    project(db, user, "", seen, "")
+    project(db, user, "", seen, "", judge)
 
 
 @contextmanager
-def view(db: sqlite3.Connection, user: str, cutoff: str) -> Iterator[sqlite3.Connection]:
+def view(
+    db: sqlite3.Connection, user: str, cutoff: str, judge: Judge | None = None
+) -> Iterator[sqlite3.Connection]:
     # An intermediate observation within one page can lack a persisted prefix.
     # Fold that snapshot only, without changing the active journal or calling recognizers.
     if not db.execute(
@@ -277,7 +336,7 @@ def view(db: sqlite3.Connection, user: str, cutoff: str) -> Iterator[sqlite3.Con
                          ORDER BY finish,stream,source,part""",
             (user, cutoff),
         )
-        _fold(scratch, rows, "")
+        _fold(scratch, rows, "", judge)
         yield scratch
 
 
@@ -344,8 +403,20 @@ def lookup(db: sqlite3.Connection, s: Segment, cutoff: str) -> sqlite3.Row:
     return row
 
 
+def _interpret(s: Segment, row: sqlite3.Row) -> Interpretation | None:
+    if not row["decision"]:
+        return None
+    model, state, link = json.loads(row["decision"])
+    prev = Link(Ref(s.ref.user, *link[:3]), link[3]) if link else None
+    return Interpretation(model, state, s.link, prev)
+
+
 def episodes(
-    segments: list[Segment], states: dict[Link, sqlite3.Row], gap: timedelta = GAP
+    segments: list[Segment],
+    states: dict[Link, sqlite3.Row],
+    gap: timedelta = GAP,
+    *,
+    interpret: bool = False,
 ) -> tuple[Episode, ...]:
     if gap < timedelta(0):
         raise ValueError("gap must be nonnegative")
@@ -362,7 +433,22 @@ def episodes(
         groups.setdefault(key, []).append(s)
     return tuple(
         Episode(
-            g[0].topic, g[0].at, max(s.end for s in g), tuple(g), k, states[g[-1].link]["phase"]
+            g[0].topic,
+            g[0].at,
+            max(s.end for s in g),
+            tuple(g),
+            k,
+            states[g[-1].link]["phase"],
+            next(
+                (
+                    _interpret(s, states[s.link])
+                    for s in reversed(g)
+                    if states[s.link]["decision"]
+                ),
+                None,
+            )
+            if interpret
+            else None,
         )
         for k, g in groups.items()
     )
@@ -419,7 +505,7 @@ def memories(
         result.append(
             Story(
                 parts[0].topic or "",
-                episodes(parts, states),
+                episodes(parts, states, interpret=len(steps) <= 1000),
                 len(steps) > 1000,
                 "\n".join(lines),
                 identity,

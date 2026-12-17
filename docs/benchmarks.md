@@ -1,5 +1,7 @@
 # Testing temporal memory
 
+See [real model comparisons](model-evaluation.md) for image and speech retrieval, next-day associations, interleaved chat and two model sizes on the same synthetic journal.
+
 | Question | Data and protocol | 0.5.0 result |
 | --- | --- | --- |
 | Which observations belong together? | [Bilingual journal with five snapshots](evaluation.md) | 68.22% episode F1 and 62.18% cross-day F1 on the development fixture |

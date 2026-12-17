@@ -4,16 +4,20 @@ The distribution is `timem-core`. The Python import stays `from timem import Mem
 
 ## Install a release
 
-Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.5.0`.
+Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.6.0`.
 
 ```sh
 python -m pip install timem-core
 python -c 'from importlib.metadata import version; from timem import Memory; print(version("timem-core"))'
 ```
 
-For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.5.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
+For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.6.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
 
-If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.5.0`.
+If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.6.0`.
+
+## Upgrading from 0.5
+
+Back up the database and stop older writers. A 0.5 journal gains a nullable decision column. With the same stream policy, existing data stays available without a model. To turn on model-based grouping for an existing database or change models, open the target user with the desired streams, `model=` and `rebuild=True` once. This reprocesses live sources and can be expensive. Run rebuilds only for users whose evidence the model may process. Previously captured media results are preserved. Explicitly update a source with `want=` to request new recognition. A plain handle can read a model-written journal but cannot append to it unless the policy matches.
 
 ## Upgrading from 0.4
 
@@ -46,7 +50,7 @@ python -m twine check --strict dist/*
 
 ## Publish to GitHub
 
-Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.5.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
+Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.6.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
 
 ## Promote a verified release to PyPI
 

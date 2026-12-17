@@ -282,11 +282,17 @@ if __name__ == "__main__":
     cli.add_argument(
         "--details", action="store_true", help="include per-group results and errors"
     )
+    cli.add_argument("--mlx", metavar="PATH", help="optional local MLX model for writes")
     args = cli.parse_args()
+    options = {}
+    if args.mlx:
+        from timem import Model
+
+        options["model"] = Model.mlx(args.mlx)
     legacy_sdk = "query" not in inspect.signature(Memory.recall).parameters
     if legacy_sdk != args.legacy:
         cli.error("use --legacy only with timem-core 0.2.0")
-    with Memory() as memory:
+    with Memory(**options) as memory:
         ingest(memory)
         methods = ("legacy", "search", "keyword") if args.legacy else ("auto",)
         print(

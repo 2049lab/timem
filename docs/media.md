@@ -12,6 +12,8 @@ A recording can have useful timing even if nobody has transcribed it.
 The example generates two tones, measures a quiet interval, and reuses
 operator-supplied subtitles. The names of the tones come from those subtitles.
 
+See [the model guide](models.md) for an optional local image captioner and [the speech guide](speech.md) for local transcription.
+
 ## Try OCR without sending an image anywhere
 
 [The local OCR example](../examples/local_ocr.py) draws a label in memory,

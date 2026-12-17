@@ -18,6 +18,10 @@ flowchart LR
     H --> I[Question overview]
 ```
 
+## What a model can change
+
+[Local model integration](models.md) adds two independent operations. A recognizer can supply a missing observation such as a transcript or caption. A language model can also propose the predecessor and state of an eligible segment. The engine validates these fields against earlier evidence and stores the decision with the episode step. Model grouping never appends speculative words to the source or the search index. A model-selected relationship can affect which earlier or later evidence a question reopens.
+
 ## What a write produces
 
 1. **Capture.** Store supplied bytes by digest inside one user's journal. Store the original JSON separately from enriched results when necessary. Never resolve a URI. [Recognizers](media.md) consume their declared inputs. A supplied transcript can satisfy a dependency without running ASR. Unavailable work yields a pending finding. Processor replay uses the captured results. Changing a model does not reinterpret old evidence automatically.

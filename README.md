@@ -59,6 +59,22 @@ The caption came from the caller. TiMem linked the three accounts using shared p
 
 Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://github.com/2049lab/timem/blob/main/docs/releasing.md)
 
+## Use real models when the input needs them
+
+One local vision-language model can describe a photo and consider whether a later note continues an earlier experience. A local Whisper recognizer can transcribe original audio. Both are optional. The model only proposes a predecessor and a change of state during grouping. TiMem checks the evidence and keeps the originals.
+
+```python
+from timem import Memory, Model
+
+def record(model_dir, jpeg):
+    with Memory(model=Model.mlx(model_dir)) as m:
+        m.add(stream="image", content=jpeg, at="2025-05-03T09:25:00Z")
+        m.add("Our first solo lap at Cedar Park.", at="2025-05-10T17:00:00Z")
+        return m.memories()
+```
+
+[Run a local model](https://github.com/2049lab/timem/blob/main/docs/models.md) · [Add speech recognition](https://github.com/2049lab/timem/blob/main/docs/speech.md) · [Compare models and rules](https://github.com/2049lab/timem/blob/main/docs/model-evaluation.md)
+
 ## What gets remembered?
 
 | When | What TiMem stores or returns |
@@ -84,7 +100,7 @@ The crew wants to rehearse. At noon there is no wind test on file. At 14:00 a re
     <img src="https://raw.githubusercontent.com/2049lab/timem/main/docs/media/replay.gif" alt="A late wind test changes the review from Wait to Rehearse. Rewinding to 13:00 restores Wait." width="100%">
   </a>
   <br>
-  <a href="https://github.com/2049lab/timem/releases/download/v0.5.0/timem.mp4">Download the 40-second film</a> · <a href="https://github.com/2049lab/timem/tree/main/tools/film">Render it from Python</a>
+  <a href="https://github.com/2049lab/timem/releases/download/v0.6.0/timem.mp4">Download the 40-second film</a> · <a href="https://github.com/2049lab/timem/tree/main/tools/film">Render it from Python</a>
 </p>
 
 A stream can look back while interpreting an event. This review checks the previous two hours for a wind report. Even an empty lookup creates a dependency, so a late report can change the decision.
@@ -159,6 +175,21 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 
 ## What we measured
 
+**Recognition made raw media searchable.** On 48 COCO photos, local Qwen3-VL-2B captions put the right image in the top five for **156 of 192** human descriptions. Whisper tiny put the right clip in the top five for **68 of 73** LibriSpeech quotes. With measurements alone both scored zero. [Photo protocol](https://github.com/2049lab/timem/blob/main/docs/visual.md) · [Speech protocol](https://github.com/2049lab/timem/blob/main/docs/speech.md)
+
+**Grouping depends on the model and the task.** We held the observations fixed and varied how TiMem linked them at write time. Higher pair F1 means a better balance of recovered links and false matches.
+
+| TiMem 0.6.0 · pair F1 | Rules | Qwen3-VL-2B | Qwen3-VL-4B |
+| --- | ---: | ---: | ---: |
+| Bilingual journal · episodes | 68.22% | 54.22% | **72.88%** |
+| Same journal · cross-day memories | 62.18% | 52.90% | **68.87%** |
+| IRC · interleaved conversations | 25.64% | 22.95% | **26.90%** |
+| COCO · photo and next-day note | 34.98% | 34.91% | **35.54%** |
+
+These are development runs with small samples. The 4B model recovered 71 more cross-day journal pairs and added 63 false matches. A simple time gap beat all three methods on IRC (52.61%). Start with captions and transcripts alone if a wrong link is costly. [Full comparison, failures and reproduction](https://github.com/2049lab/timem/blob/main/docs/model-evaluation.md)
+
+### Earlier results with local rules
+
 | Check | TiMem 0.5.0 with local defaults |
 | --- | --- |
 | [Episode formation](https://github.com/2049lab/timem/blob/main/docs/evaluation.md) · synthetic development journal | Pair F1 **68.22%** versus 42.86% in 0.4.0. More correct links and more false links. |
@@ -185,7 +216,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.get(ref)` · `m.versions(ref)` | Open an exact original or inspect its revisions. |
 | `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
 
-All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping events in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Upgrading from 0.4](https://github.com/2049lab/timem/blob/main/docs/releasing.md#upgrading-from-04)
+All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping events in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Upgrading from 0.5](https://github.com/2049lab/timem/blob/main/docs/releasing.md#upgrading-from-05)
 
 ## Before connecting an app
 

@@ -16,6 +16,7 @@ from typing import Any, Iterable, Iterator, Mapping
 from uuid import uuid4
 
 from . import assets, evolution, media, processors, retrieval, storage
+from .inference import Judge, Model
 from .model import (
     Change,
     Conflict,
@@ -80,6 +81,7 @@ class Memory:
         rebuild: bool = False,
         similarity: retrieval.Similarity | None = None,
         recognizers: Mapping[str, media.Recognizer] | None = None,
+        model: Model | None = None,
     ):
         if storage.PROCESSING.get():
             raise RuntimeError(
@@ -89,6 +91,9 @@ class Memory:
             raise TypeError("similarity must be a callable")
         self._similarity = similarity
         self._recognizers = dict(recognizers or {})
+        self._model = model
+        if model is not None:
+            self._recognizers.setdefault("caption", model.caption)
         self._bound = user is not None
         self._user = "default" if user is None else label(user)
         self._streams: dict[str, Stream] = {}
@@ -97,8 +102,10 @@ class Memory:
                 raise ValueError("duplicate stream name")
             self._streams[s.name] = s
         self._signature = _signature(self._streams)
+        if model is not None:
+            self._signature += "/model-1/" + hashlib.sha256(model.version.encode()).hexdigest()
         self._db = storage.connect(str(path))
-        self._index = storage.Index(self._db, self._user, self._streams)
+        self._index = storage.Index(self._db, self._user, self._streams, self._model)
         try:
             self._initialize(rebuild)
         except BaseException:
@@ -123,7 +130,7 @@ class Memory:
                 ).fetchone()
                 frontier = clock[0] if clock else self._index.reset_clock()
                 if frontier:
-                    evolution.reset(self._db, self._user, frontier)
+                    evolution.reset(self._db, self._user, frontier, self._index.judge)
 
     def _scope(self, user_id: str | None) -> Memory:
         """Select a tenant for one call without mutating the shared handle."""
@@ -136,7 +143,7 @@ class Memory:
         scoped = copy(self)
         scoped._user = user_id
         scoped._bound = True
-        scoped._index = storage.Index(self._db, user_id, self._streams)
+        scoped._index = storage.Index(self._db, user_id, self._streams, self._model)
         if not retrieval.indexed(self._db, user_id):
             scoped._initialize(False)
         return scoped
@@ -158,10 +165,19 @@ class Memory:
         ).fetchone()
         return row[0] if row else None
 
-    def _verify(self) -> None:
-        if self._policy() != self._signature:
+    def _verify(self, *, write: bool = False) -> None:
+        policy = self._policy()
+        if (
+            not write
+            and self._model is None
+            and policy
+            and policy.startswith(self._signature + "/model-1/")
+        ):
+            # The stored decisions can be viewed without installing model dependencies.
+            return
+        if policy != self._signature:
             raise Conflict(
-                "stream policies differ. Supply the original streams or reopen with rebuild=True"
+                "stream policies differ. Supply the original streams and model or reopen with rebuild=True"
             )
 
     @contextmanager
@@ -173,7 +189,7 @@ class Memory:
         self._db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         try:
             if not initializing:
-                self._verify()
+                self._verify(write=write)
             yield
             self._db.commit()
         except BaseException:
@@ -339,7 +355,12 @@ class Memory:
             for row in page:
                 key = row.stream, row.source
                 # Validate each revision, even if a later row supersedes it in this page.
-                if key in touched:
+                if key in touched or (
+                    self._model is not None
+                    and pending
+                    and pending[-1][1].observed_at
+                    != (instant(row.observed_at) if row.observed_at is not None else now)
+                ):
                     self._index.replace(pending)
                     pending.clear()
                     touched.clear()
@@ -538,8 +559,14 @@ class Memory:
     def _snapshot(self, as_of: Time | None) -> Iterator[tuple[sqlite3.Connection, str]]:
         with self._transaction():
             cutoff = stamp(_now() if as_of is None else as_of)
-            with storage.snapshot(self._db, self._user, self._streams, cutoff) as db:
+            with storage.snapshot(
+                self._db, self._user, self._streams, cutoff, self._model
+            ) as db:
                 yield db, cutoff
+
+    def _view(self, db: sqlite3.Connection, cutoff: str):
+        judge = Judge(self._model, self._streams, db, self._db, True) if self._model else None
+        return evolution.view(db, self._user, cutoff, judge)
 
     def _score(self, query: str, texts: tuple[str, ...]) -> list[float | None]:
         """Keep the guard active through evaluation of lazy callbacks."""
@@ -573,7 +600,7 @@ class Memory:
                     if any(x is not None for x in (start, end, stream, topic)):
                         states.update(evolution.subset(rows))
                         return
-                    with evolution.view(db, self._user, cutoff) as index:
+                    with self._view(db, cutoff) as index:
                         states.update(
                             (s.link, evolution.lookup(index, s, cutoff)) for s in rows
                         )
@@ -675,7 +702,7 @@ class Memory:
             raise TypeError("expected a text query")
         with (
             self._snapshot(as_of) as (db, cutoff),
-            evolution.view(db, self._user, cutoff) as index,
+            self._view(db, cutoff) as index,
         ):
             matches = None
             if query:

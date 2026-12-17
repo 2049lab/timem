@@ -1,6 +1,7 @@
 """Local temporal memory for Python."""
 
 from .context import Context
+from .inference import Model
 from .media import Recognizer
 from .memory import Memory
 from .model import (
@@ -10,6 +11,7 @@ from .model import (
     Event,
     Finding,
     Hint,
+    Interpretation,
     Link,
     Point,
     Processor,
@@ -28,8 +30,10 @@ __all__ = [
     "Event",
     "Finding",
     "Hint",
+    "Interpretation",
     "Link",
     "Memory",
+    "Model",
     "Point",
     "Processor",
     "Recognizer",

@@ -13,6 +13,7 @@ from typing import Iterable, Iterator
 
 from . import assets, evolution, processors, retrieval
 from .context import Context
+from .inference import Judge, Model
 from .model import Event, Finding, Hint, Link, Point, Ref, Segment, Stream, instant, stamp
 
 PROCESSING = ContextVar("timem_processing", default=False)
@@ -67,6 +68,8 @@ def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, timeout=10)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA + assets.SCHEMA + evolution.SCHEMA)
+    if not any(row[1] == "decision" for row in db.execute("PRAGMA table_info(steps)")):
+        db.execute("ALTER TABLE steps ADD COLUMN decision TEXT")
     # The 0.2 topic index lacked tie-breakers, so SQLite could prefer a full
     # timeline scan for ordered queries. Its replacement also covers its prefix.
     if db.execute(
@@ -178,7 +181,11 @@ def _view(db: sqlite3.Connection, query: str) -> Iterator[sqlite3.Connection]:
 
 @contextmanager
 def snapshot(
-    db: sqlite3.Connection, user: str, streams: dict[str, Stream], cutoff: str
+    db: sqlite3.Connection,
+    user: str,
+    streams: dict[str, Stream],
+    cutoff: str,
+    model: Model | None = None,
 ) -> Iterator[sqlite3.Connection]:
     """Select projections valid at the cutoff, inside the caller's read transaction."""
     if not db.execute(
@@ -198,7 +205,9 @@ def snapshot(
             index = Index(scratch, user, streams)
             for item in visible(db, user, cutoff):
                 index.project(item)
-            evolution.reset(scratch, user, "")
+            evolution.reset(
+                scratch, user, "", Judge(model, streams, scratch, db, True) if model else None
+            )
             with _view(
                 scratch, "SELECT rowid, *, NULL AS since, NULL AS until FROM main.segments"
             ):
@@ -224,10 +233,17 @@ def snapshot(
 
 
 class Index:
-    def __init__(self, db: sqlite3.Connection, user: str, streams: dict[str, Stream]):
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        user: str,
+        streams: dict[str, Stream],
+        model: Model | None = None,
+    ):
         self.db = db
         self.user = user
         self.streams = streams
+        self.judge = Judge(model, streams, db, db) if model else None
 
     def reset_clock(self) -> str:
         # 0.2 stores have current projections but no activation times. Preserve
@@ -264,7 +280,7 @@ class Index:
             self.db.execute(f"DELETE FROM {table} WHERE user=?", (self.user,))
         for item in visible(self.db, self.user, "9999-12-31T23:59:59.999999+00:00"):
             self.project(item)
-        evolution.reset(self.db, self.user, self.reset_clock())
+        evolution.reset(self.db, self.user, self.reset_clock(), self.judge)
 
     def _history(
         self,
@@ -469,6 +485,7 @@ class Index:
                 first,
                 observed,
                 stamp(page[0][1].observed_at),
+                self.judge,
             )
         self.db.execute(
             "UPDATE projection_clock SET frontier=? WHERE user=?", (observed, self.user)

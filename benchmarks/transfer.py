@@ -7,6 +7,7 @@ counts as an extra retrieval. Empty gold means the answer is unavailable at that
 cutoff. This checks evidence selection only, without generating or grading prose.
 """
 
+import argparse
 from datetime import datetime
 
 from timem import Memory
@@ -196,10 +197,18 @@ def ratio(hits: int, total: int) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mlx", metavar="PATH", help="optional local MLX model for writes")
+    args = parser.parse_args()
+    options = {}
+    if args.mlx:
+        from timem import Model
+
+        options["model"] = Model.mlx(args.mlx)
     correct = required = returned = 0
     answerable = complete = exact = abstained = missed = 0
     print(f"Source retrieval, limit={LIMIT}")
-    with Memory() as m:
+    with Memory(**options) as m:
         seed(m)
         for index, (cutoff, question, gold) in enumerate(CASES, start=1):
             refs = m.recall(question, as_of=clock(cutoff), limit=LIMIT).sources

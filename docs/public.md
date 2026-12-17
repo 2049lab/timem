@@ -76,9 +76,9 @@ A dash means we did not run that combination.
 | `locomo-session` / 1,536 | 1,266 (82.42%) | 1,258 (81.90%) | 1,319 (85.87%) | 1,338 (87.11%) |
 | `locomo-turn` / 1,535 | 720 (46.91%) | 808 (52.64%) | 932 (60.72%) | 990 (64.50%) |
 
-### 0.5.0 regression check
+### 0.5.0 and 0.6.0 regression checks
 
-We reran all four modes with local defaults, separately for both halves. All eight ALL@10 counts matched 0.4.0, including 211/232, 182/203, 659/776 and 460/775 on the held-out halves in table order. These comparisons use the same data as earlier releases. The BGE results above apply to 0.4.0 only. See [event retrieval](events.md) for a different question about the same LoCoMo histories.
+We reran all four modes with local defaults on both releases, separately for both halves. The optional write-time model was off in these regressions. All eight ALL@10 counts matched 0.4.0, including 211/232, 182/203, 659/776 and 460/775 on the held-out halves in table order. These comparisons use the same data as earlier releases. The BGE results above apply to 0.4.0 only. See [event retrieval](events.md) for a different question about the same LoCoMo histories.
 
 ### Does the gain transfer?
 

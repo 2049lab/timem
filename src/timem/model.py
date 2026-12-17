@@ -199,6 +199,16 @@ class Segment:
 
 
 @dataclass(frozen=True)
+class Interpretation:
+    """A proposal from the model, kept separate from original observations."""
+
+    model: str
+    state: str
+    evidence: Link
+    previous: Link | None
+
+
+@dataclass(frozen=True)
 class Episode:
     topic: str | None
     at: datetime
@@ -206,6 +216,7 @@ class Episode:
     segments: tuple[Segment, ...]
     id: str = ""
     phase: str = "started"
+    interpretation: Interpretation | None = None
 
     @property
     def summary(self) -> str:
@@ -251,7 +262,9 @@ class Story:
 def _json_value(value: Any) -> Any:
     if isinstance(value, datetime):
         return stamp(value)
-    if isinstance(value, (Ref, Change, Event, Point, Link, Hint, Segment, Episode, Story)):
+    if isinstance(
+        value, (Ref, Change, Event, Point, Link, Hint, Segment, Interpretation, Episode, Story)
+    ):
         result = {f.name: getattr(value, f.name) for f in fields(value)}
         if isinstance(value, Story):
             result["sources"] = value.sources
