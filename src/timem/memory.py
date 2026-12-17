@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from uuid import uuid4
 
-from . import processors, retrieval, storage
+from . import assets, evolution, media, processors, retrieval, storage
 from .model import (
     Change,
     Conflict,
     Episode,
     Event,
+    Link,
     Ref,
     Segment,
     Story,
@@ -31,7 +32,7 @@ from .model import (
     stamp,
 )
 
-_GAP = timedelta(hours=2)
+_GAP = evolution.GAP
 
 
 def _now() -> datetime:
@@ -50,6 +51,7 @@ def _signature(streams: dict[str, Stream]) -> str:
             str(s.lookback),
             s.limit,
             s.version,
+            s.want,
         )
         for _, s in sorted(streams.items())
     ]
@@ -66,34 +68,6 @@ def _check_limit(limit: int) -> None:
         raise ValueError("limit must be 1..1000")
 
 
-def _episodes(segments: list[Segment], gap: timedelta) -> tuple[Episode, ...]:
-    if gap < timedelta(0):
-        raise ValueError("gap must be nonnegative")
-    groups: list[list[Segment]] = []
-    active: dict[object, tuple[datetime, list[Segment]]] = {}
-    for s in sorted(segments, key=lambda s: (s.at, s.end, s.ref.stream, s.ref.source, s.part)):
-        key: object = s.topic if s.topic is not None else s.link
-        if s.topic is None:
-            # Only examine recent unlabelled neighbours. Proximity alone is insufficient.
-            for candidate in islice(reversed(active), 32):
-                end, parts = active[candidate]
-                if (
-                    parts[0].topic is None
-                    and s.at - end <= gap
-                    and retrieval.related(parts[-1], s)
-                ):
-                    key = candidate
-                    break
-        if key not in active or s.at - active[key][0] > gap:
-            groups.append([s])
-            active[key] = s.end, groups[-1]
-        else:
-            end, parts = active.pop(key)
-            parts.append(s)
-            active[key] = max(end, s.end), parts
-    return tuple(Episode(g[0].topic, g[0].at, max(s.end for s in g), tuple(g)) for g in groups)
-
-
 class Memory:
     """Bind a SQLite database to one user and one set of processor definitions."""
 
@@ -105,6 +79,7 @@ class Memory:
         streams: Iterable[Stream] = (),
         rebuild: bool = False,
         similarity: retrieval.Similarity | None = None,
+        recognizers: Mapping[str, media.Recognizer] | None = None,
     ):
         if storage.PROCESSING.get():
             raise RuntimeError(
@@ -113,6 +88,7 @@ class Memory:
         if similarity is not None and not callable(similarity):
             raise TypeError("similarity must be a callable")
         self._similarity = similarity
+        self._recognizers = dict(recognizers or {})
         self._bound = user is not None
         self._user = "default" if user is None else label(user)
         self._streams: dict[str, Stream] = {}
@@ -139,6 +115,15 @@ class Memory:
                 self._index.rebuild()
             self._verify()
             retrieval.migrate(self._db, self._user)
+            if not self._db.execute(
+                "SELECT 1 FROM steps WHERE user=? LIMIT 1", (self._user,)
+            ).fetchone():
+                clock = self._db.execute(
+                    "SELECT frontier FROM projection_clock WHERE user=?", (self._user,)
+                ).fetchone()
+                frontier = clock[0] if clock else self._index.reset_clock()
+                if frontier:
+                    evolution.reset(self._db, self._user, frontier)
 
     def _scope(self, user_id: str | None) -> Memory:
         """Select a tenant for one call without mutating the shared handle."""
@@ -211,11 +196,75 @@ class Memory:
         ):
             raise TypeError("data must be a JSON object with string keys")
 
-    def _store(self, previous: Event | None, item: Event) -> Ref:
+    def _request(self, stream: str, want: Iterable[str]) -> Iterable[str]:
+        policy = self._streams.get(stream)
+        return policy.want if policy and not want else want
+
+    def _prepare(self, item: Event, inputs: assets.Input) -> Event:
         self._validate(item)
-        storage.append(self._db, item)
-        self._index.replace([(previous, item)])
-        return item.ref
+        name = item.ref.stream
+        policy = self._streams.get(name)
+        token = storage.PROCESSING.set(True)
+        try:
+            result = inputs.project(
+                self._db, item, policy.kind if policy else name, self._recognizers
+            )
+        finally:
+            storage.PROCESSING.reset(token)
+        if result is not item:
+            self._validate(result)
+        return result
+
+    def _matches(self, old: Event, candidate: Event, inputs: assets.Input) -> bool:
+        original = assets.Input.load(self._db, old)
+        return (
+            inputs.digest == original.digest
+            and inputs.want == original.want
+            and _same(
+                replace(candidate, ref=old.ref, observed_at=old.observed_at),
+                replace(old, data=original.data),
+            )
+        )
+
+    def _store(
+        self, previous: Event | None, item: Event, inputs: assets.Input, *, reuse: bool = False
+    ) -> Ref:
+        if reuse and previous is not None:
+            projected = replace(item, data=previous.data)
+            self._validate(projected)
+        else:
+            projected = self._prepare(item, inputs)
+        if (
+            previous
+            and self._matches(previous, item, inputs)
+            and _same(
+                replace(projected, ref=previous.ref, observed_at=previous.observed_at), previous
+            )
+        ):
+            return previous.ref
+        storage.append(self._db, projected)
+        inputs.save(self._db, projected)
+        self._index.replace([(previous, projected)])
+        return projected.ref
+
+    def content(
+        self, ref: Ref, *, user_id: str | None = None, as_of: Time | None = None
+    ) -> bytes:
+        """Read the bytes supplied for this exact revision. Never dereference a URI."""
+        self = self._scope(user_id)
+        self._check_user(ref)
+        cutoff = stamp(_now() if as_of is None else as_of)
+        with self._transaction():
+            row = self._db.execute(
+                """SELECT b.payload FROM events e
+                JOIN inputs i USING(user,stream,source,version) JOIN blobs b USING(user,digest)
+                WHERE e.user=? AND e.stream=? AND e.source=? AND e.version=?
+                AND e.observed<=? AND e.finish<=?""",
+                (*assets.key(ref), cutoff, cutoff),
+            ).fetchone()
+            if row is None:
+                raise KeyError(ref)
+            return row[0]
 
     def add(
         self,
@@ -231,6 +280,8 @@ class Memory:
         topic: str | None = None,
         uri: str | None = None,
         data: dict[str, Any] | None = None,
+        content: bytes | None = None,
+        want: Iterable[str] = (),
     ) -> Ref:
         """Append a source. An exact retry of the current content returns its existing ref."""
         self = self._scope(user_id)
@@ -264,11 +315,15 @@ class Memory:
                 uri,
                 {} if data is None else data,
             )
+            inputs = assets.Input.capture(
+                self._db, self._user, item.data, content, self._request(stream, want)
+            )
             if old:
-                if _same(replace(item, ref=old.ref, observed_at=old.observed_at), old):
+                self._validate(item)
+                if self._matches(old, item, inputs):
                     return old.ref
                 raise Conflict("source already exists. Use update with its current ref")
-            return self._store(None, item)
+            return self._store(None, item, inputs)
 
     def ingest(
         self, changes: Iterable[Change | Mapping[str, Any]], *, user_id: str | None = None
@@ -337,7 +392,14 @@ class Memory:
             row.deleted,
         )
         self._validate(item)
-        if old and _same(replace(item, ref=old.ref, observed_at=old.observed_at), old):
+        inputs = assets.Input.capture(
+            self._db,
+            self._user,
+            item.data,
+            row.content,
+            () if row.deleted else self._request(row.stream, row.want),
+        )
+        if old and self._matches(old, item, inputs):
             ref = old.ref
         elif retry:
             raise Conflict("an imported revision cannot change its content")
@@ -346,7 +408,9 @@ class Memory:
                 raise Conflict("deleted sources cannot be reused")
             if old and seen < old.observed_at:
                 raise ValueError("revision predates the previous observation")
+            item = self._prepare(item, inputs)
             storage.append(self._db, item)
+            inputs.save(self._db, item)
             pending.append((old, item))
             ref = item.ref
         if not retry:
@@ -368,6 +432,15 @@ class Memory:
             seen = instant(observed_at) if observed_at is not None else _now()
             if seen < old.observed_at:
                 raise ValueError("revision predates the previous observation")
+            prior = assets.Input.load(self._db, old)
+            content = changes.pop("content", None)
+            fresh = delete or content is not None or changes.get("uri", old.uri) != old.uri
+            reuse = not fresh and not {"text", "data", "messages", "want"}.intersection(changes)
+            if fresh and "messages" not in changes:
+                changes.setdefault("data", {})
+                changes.setdefault("text", "")
+            original = replace(old, data={} if fresh else prior.data)
+            want = changes.pop("want", () if delete else prior.want)
             if "at" in changes:
                 changes["at"] = instant(changes["at"])
                 if "end" not in changes:
@@ -378,18 +451,23 @@ class Memory:
                 if "text" in changes or "data" in changes:
                     raise ValueError("change messages separately from text and data")
                 changes["data"] = {
-                    **old.data,
+                    **original.data,
                     "messages": processors.messages(changes.pop("messages")),
                 }
                 changes["text"] = ""
-            elif "text" in changes and "data" not in changes and "messages" in old.data:
-                changes["data"] = {k: v for k, v in old.data.items() if k != "messages"}
-            item = replace(old, deleted=delete, **changes)
-            if _same(item, old):
-                return ref
-            return self._store(
-                old, replace(item, ref=replace(ref, version=ref.version + 1), observed_at=seen)
+            elif "text" in changes and "data" not in changes and "messages" in original.data:
+                changes["data"] = {k: v for k, v in original.data.items() if k != "messages"}
+            item = replace(
+                original,
+                deleted=delete,
+                observed_at=seen,
+                ref=replace(ref, version=ref.version + 1),
+                **changes,
             )
+            inputs = assets.Input.capture(self._db, self._user, item.data, content, want)
+            if not fresh:
+                inputs = replace(inputs, digest=prior.digest)
+            return self._store(old, item, inputs, reuse=reuse)
 
     def update(
         self,
@@ -401,8 +479,20 @@ class Memory:
     ) -> Ref:
         """Replace selected fields. Moving only 'at' keeps the previous duration."""
         self = self._scope(user_id)
-        if changes.keys() - {"messages", "at", "end", "text", "topic", "uri", "data"}:
-            raise TypeError("only at, end, text, messages, topic, uri and data can be changed")
+        if changes.keys() - {
+            "messages",
+            "at",
+            "end",
+            "text",
+            "topic",
+            "uri",
+            "data",
+            "content",
+            "want",
+        }:
+            raise TypeError(
+                "only at, end, text, messages, topic, uri, data, content and want can be changed"
+            )
         return self._revise(ref, observed_at, False, changes)
 
     def delete(
@@ -471,11 +561,25 @@ class Memory:
         limit: int,
         ranked: bool = False,
         literal_only: bool = False,
+        states: dict[Link, sqlite3.Row] | None = None,
     ) -> tuple[list[Segment], bool]:
         _check_limit(limit)
         if not isinstance(query, str):
             raise TypeError("expected a text query")
         with self._snapshot(as_of) as (db, cutoff):
+
+            def group(rows: list[Segment]) -> None:
+                if states is not None and rows:
+                    if any(x is not None for x in (start, end, stream, topic)):
+                        states.update(evolution.subset(rows))
+                        return
+                    with evolution.view(db, self._user, cutoff) as index:
+                        states.update(
+                            (s.link, evolution.lookup(index, s, cutoff)) for s in rows
+                        )
+                        if ranked and query:
+                            evolution.complete(db, index, rows, states, cutoff, limit)
+
             where = "s.user=? AND s.finish<=?"
             params = [self._user, cutoff]
             if start is not None:
@@ -502,6 +606,7 @@ class Memory:
                     or not query
                     or (len(query.split()) < 2 and len(retrieval.tokens(query)) < 2)
                 ):
+                    group(result)
                     return result, False
             rows, clipped = retrieval.rank(
                 db,
@@ -514,7 +619,9 @@ class Memory:
                 similarity=self._score if ranked and self._similarity is not None else None,
                 historical=storage.is_historical(db),
             )
-            return [storage.segment(row) for row in rows], clipped
+            result = [storage.segment(row) for row in rows]
+            group(result)
+            return result, clipped
 
     def search(
         self,
@@ -549,10 +656,41 @@ class Memory:
     ) -> list[Episode]:
         """Group the latest 'limit' matching segments, then return episodes oldest first."""
         self = self._scope(user_id)
-        segments = self.search(
-            topic=topic, stream=stream, start=start, end=end, as_of=as_of, limit=limit
-        )
-        return list(_episodes(segments, gap))
+        states: dict[Link, sqlite3.Row] = {}
+        segments, _ = self._select("", topic, stream, start, end, as_of, limit, states=states)
+        return list(evolution.episodes(segments, states, gap))
+
+    def memories(
+        self,
+        query: str = "",
+        *,
+        user_id: str | None = None,
+        as_of: Time | None = None,
+        limit: int = 20,
+    ) -> list[Story]:
+        """Read materialized memories with their successive episodes and exact evidence."""
+        self = self._scope(user_id)
+        _check_limit(limit)
+        if not isinstance(query, str):
+            raise TypeError("expected a text query")
+        with (
+            self._snapshot(as_of) as (db, cutoff),
+            evolution.view(db, self._user, cutoff) as index,
+        ):
+            matches = None
+            if query:
+                rows, _ = retrieval.rank(
+                    db,
+                    self._user,
+                    query,
+                    "s.user=? AND s.finish<=?",
+                    [self._user, cutoff],
+                    min(1000, max(50, limit * 4)),
+                    historical=storage.is_historical(db),
+                    similarity=self._score if self._similarity is not None else None,
+                )
+                matches = [storage.segment(r) for r in rows]
+            return evolution.memories(db, index, self._user, cutoff, limit, matches)
 
     def recall(
         self,
@@ -572,11 +710,17 @@ class Memory:
         self = self._scope(user_id)
         if budget is not None and (type(budget) is not int or budget < 1):
             raise ValueError("budget must be a positive character count")
+        states: dict[Link, sqlite3.Row] = {}
         rows, clipped = self._select(
-            query, topic, stream, start, end, as_of, limit, ranked=True
+            query, topic, stream, start, end, as_of, limit, ranked=True, states=states
         )
         overview, short = retrieval.summarize(rows, query, budget or 2000)
-        return Story(query or topic or "", _episodes(rows, gap), clipped or short, overview)
+        return Story(
+            query or topic or "",
+            evolution.episodes(rows, states, gap),
+            clipped or short,
+            overview,
+        )
 
     def trace(
         self,

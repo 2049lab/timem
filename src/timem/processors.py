@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from statistics import fmean
 from typing import Any
 
+from . import media
 from .model import Event, Finding, Point, Stream, label
 
 # The first matching prefix wins. Explicit stage annotations always win over rules.
@@ -146,7 +147,46 @@ def pending(event: Event, stream: Stream) -> Finding:
     )
 
 
+def _observation(data: dict, path: str) -> Finding:
+    """A reading shared by sensors, upstream annotations and recognizers."""
+    if not isinstance(data, dict) or not {"name", "value"} <= data.keys():
+        raise ValueError("each observation needs a name and a scalar value")
+    name, value = label(data["name"]), data["value"]
+    if type(value) not in (int, float, str, bool) or not str(value).strip():
+        raise ValueError("expected a scalar reading")
+    subject = label(data["subject"]) if "subject" in data else ""
+    unit = label(data["unit"]) if data.get("unit") else ""
+    points = tuple(
+        Point(k, v, path + "." + k)
+        for k, v in (
+            ("subject", subject),
+            ("name", name),
+            ("value", str(value)),
+            ("unit", unit),
+        )
+        if v
+    )
+    return Finding(
+        " ".join(p.text for p in points),
+        locator=data.get("locator", path + ".value"),
+        points=points,
+        status=data.get("status", "ready"),
+    )
+
+
 def process(event: Event, stream: Stream) -> list[Finding]:
+    """Keep original speech, observations and unresolved requests side by side."""
+    data = event.data
+    additional = media.findings(stream.kind, data)
+    for i, note in enumerate(data.get("observations", [])):
+        additional.append(_observation(note, f"$.observations[{i}]"))
+    base = _base(event, stream)
+    if additional and len(base) == 1 and base[0].status == "pending" and base[0].locator == "$":
+        base = []
+    return base + additional
+
+
+def _base(event: Event, stream: Stream) -> list[Finding]:
     kind, data = stream.kind, event.data
     key = {
         "chat": "messages",
@@ -167,6 +207,8 @@ def process(event: Event, stream: Stream) -> list[Finding]:
         parts = _parts(event, stream, key)
         if parts:
             return parts
+    if kind in ("sensor", "activity", "event") and data.get("name") and "value" in data:
+        return [_observation(data, "$")]
     if kind == "sensor" and data.get("samples"):
         values = data["samples"]
         if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
@@ -201,8 +243,12 @@ def process(event: Event, stream: Stream) -> list[Finding]:
 
 
 def validate(finding: Finding) -> None:
-    if not isinstance(finding, Finding) or finding.status not in ("ready", "pending"):
-        raise ValueError("expected a ready or pending Finding")
+    if not isinstance(finding, Finding) or finding.status not in (
+        "ready",
+        "pending",
+        "uncertain",
+    ):
+        raise ValueError("expected a ready, uncertain or pending Finding")
     if finding.topic is not None:
         label(finding.topic)
     for text in (finding.text, finding.locator):

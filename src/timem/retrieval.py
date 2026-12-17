@@ -123,12 +123,12 @@ def migrate(db: sqlite3.Connection, user: str) -> None:
             FROM {table} s,json_each(timem_keys(s.searchable)) k WHERE s.user=?""",
             (user,),
         )
-    db.execute("INSERT OR REPLACE INTO cue_users VALUES (?,1)", (user,))
+    db.execute("INSERT OR REPLACE INTO cue_users VALUES (?,2)", (user,))
 
 
 def indexed(db: sqlite3.Connection, user: str) -> bool:
     return (
-        db.execute("SELECT 1 FROM cue_users WHERE user=? AND format=1", (user,)).fetchone()
+        db.execute("SELECT 1 FROM cue_users WHERE user=? AND format=2", (user,)).fetchone()
         is not None
     )
 
@@ -516,8 +516,8 @@ def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
         age = (newest - s.end).days
         cap = 320 if age < 2 else 160 if age < 30 else 96
         prefix = s.at.strftime("%Y-%m-%d %H:%M  ")
-        if s.status == "pending":
-            prefix += "[pending] "
+        if s.status != "ready":
+            prefix += f"[{s.status}] "
         if remaining <= len(prefix) + 8:
             if lines:
                 short = True

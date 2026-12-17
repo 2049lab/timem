@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Iterable, Iterator
 
-from . import processors, retrieval
+from . import assets, evolution, processors, retrieval
 from .context import Context
 from .model import Event, Finding, Hint, Link, Point, Ref, Segment, Stream, instant, stamp
 
@@ -66,7 +66,7 @@ CREATE INDEX IF NOT EXISTS by_range ON watches(user,target,hi,lo);
 def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, timeout=10)
     db.row_factory = sqlite3.Row
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + assets.SCHEMA + evolution.SCHEMA)
     # The 0.2 topic index lacked tie-breakers, so SQLite could prefer a full
     # timeline scan for ordered queries. Its replacement also covers its prefix.
     if db.execute(
@@ -198,6 +198,7 @@ def snapshot(
             index = Index(scratch, user, streams)
             for item in visible(db, user, cutoff):
                 index.project(item)
+            evolution.reset(scratch, user, "")
             with _view(
                 scratch, "SELECT rowid, *, NULL AS since, NULL AS until FROM main.segments"
             ):
@@ -228,7 +229,7 @@ class Index:
         self.user = user
         self.streams = streams
 
-    def _reset_clock(self) -> str:
+    def reset_clock(self) -> str:
         # 0.2 stores have current projections but no activation times. Preserve
         # their live rows without forcing any retired inputs through new code.
         frontier = (
@@ -245,7 +246,7 @@ class Index:
                 "INSERT OR IGNORE INTO replay_ranges VALUES (?, '', ?)", (self.user, frontier)
             )
             self.db.execute(
-                """INSERT INTO active_since SELECT user,stream,source,? FROM segments
+                """INSERT OR REPLACE INTO active_since SELECT user,stream,source,? FROM segments
                    WHERE user=? AND part=0""",
                 (frontier, self.user),
             )
@@ -263,7 +264,7 @@ class Index:
             self.db.execute(f"DELETE FROM {table} WHERE user=?", (self.user,))
         for item in visible(self.db, self.user, "9999-12-31T23:59:59.999999+00:00"):
             self.project(item)
-        self._reset_clock()
+        evolution.reset(self.db, self.user, self.reset_clock())
 
     def _history(
         self,
@@ -404,7 +405,7 @@ class Index:
         row = self.db.execute(
             "SELECT frontier FROM projection_clock WHERE user=?", (self.user,)
         ).fetchone()
-        frontier = row[0] if row else self._reset_clock()
+        frontier = row[0] if row else self.reset_clock()
         # A backdated observation can only invalidate stored history between
         # its own timestamp and the prior frontier. A late event observed now is fine.
         self._gap(stamp(page[0][1].observed_at), frontier)
@@ -444,6 +445,7 @@ class Index:
         # precedes a reader in event time, its intermediate result is unknown.
         # Every dependency chain has strictly decreasing event end times.
         signals.sort(reverse=True)
+        first = stamp(signals[-1][0]) if signals else None
         latest_signal = ""
         for item, seen in sorted(
             todo, key=lambda row: (row[0].end, row[0].ref.stream, row[0].ref.source)
@@ -460,6 +462,14 @@ class Index:
             ):
                 self._gap(seen, latest_signal)
             self.db.execute("INSERT INTO active_since VALUES (?,?,?,?)", (*key, seen))
+        if first is not None:
+            evolution.project(
+                self.db,
+                self.user,
+                first,
+                observed,
+                stamp(page[0][1].observed_at),
+            )
         self.db.execute(
             "UPDATE projection_clock SET frontier=? WHERE user=?", (observed, self.user)
         )

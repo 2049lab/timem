@@ -27,6 +27,34 @@ Without an explicit definition the stream name acts as its kind. `m.add("a note"
 | `activity`, `event` | `name` string | Supplied event name |
 | Other or missing interpretation | Retain the URI and original payload | Pending segment |
 
+### From an observation to a changing memory
+
+A stream can request recognized fields on every input with `Stream(..., want=...)`. A nonempty request on an individual write overrides that default. Each [recognizer](media.md) gets its declared inputs in order. The example below parses a known instrument log format. The incoming rows have no topic labels. A second device can supply the same kind of reading directly.
+
+```python
+from timem import Memory, Recognizer, Stream
+
+def instrument(line):
+    value, unit = line.split()
+    return [{"subject": "tank", "name": "depth", "value": int(value), "unit": unit}]
+
+models = {"observations": Recognizer("depth-1", instrument, requires=("text",))}
+with Memory(streams=[Stream("meter", want=("observations",))], recognizers=models) as m:
+    m.add("23 cm", stream="meter", at="2025-04-01T10:00:00Z")
+    reading = m.add("26 cm", stream="meter", at="2025-04-02T10:00:00Z")
+    m.add(stream="sensor", at="2025-04-03T10:00:00Z",
+          data={"subject": "tank", "name": "depth", "value": 60,
+                "unit": "cm", "status": "uncertain"})
+
+    history = m.memories("tank depth")[0]
+    assert [e.phase for e in history.episodes] == ["started", "changed", "uncertain"]
+    assert history.current.segments[0].ref == reading
+```
+
+Every kind accepts `data["observations"]` as a list. A reading has a nonempty `name`, a scalar `value` and optionally `subject`, `unit`, `locator` and `status`. The `event`, `activity` and `sensor` kinds also accept a single reading directly. Subject, name and unit form an exact key within the user. Use a subject when tracking different objects. Different units stay separate. Any difference in the displayed value counts as a change. Filter noise and normalize units upstream when appropriate. The original log line and a derived reading can be independently searchable segments with the same source.
+
+Use a recognizer for reusable work on the declared content. Use a processor with `ctx` for decisions that depend on earlier events. A user-provided processor controls its whole output. Start with `ctx.default()` to keep built-in findings.
+
 ### Conversations and attachments
 
 Pass a list of strings or messages to `add`, or pass a single `{"role": "user", "content": "Ready?"}` object. The SDK stores the turns in `event.data["messages"]`. You can pass extra source fields in `data`. To revise a conversation, call `m.update(ref, messages=new_turns)`. This replaces all turns and preserves those extra fields. A custom stream with no configured kind and no top-level text also recognizes message lists.
@@ -166,7 +194,7 @@ with Memory(similarity=compare) as m:
     assert story.sources == (target,)
 ```
 
-Only an application call to `m.recall(question)` with nonblank text and at least one visible candidate invokes the callback. It receives the question and a tuple of candidate texts after user, stream, topic and time filters. Return one finite score per passage in order, with higher values indicating closer matches. Use `None` for a passage you cannot score. Keep scoring self-contained. Calling back into `Memory` from this function raises `RuntimeError`.
+An application call to `m.recall(question)` or `m.memories(question)` with nonblank text and at least one visible candidate invokes the callback. It receives the question and a tuple of candidate texts after user, stream, topic and time filters. Return one finite score per passage in order, with higher values indicating closer matches. Use `None` for a passage you cannot score. Keep scoring self-contained. Calling back into `Memory` from this function raises `RuntimeError`.
 
 The callback can see more texts than the final `limit` allows. It scores a bounded candidate set, so it cannot recover a passage outside that set. If the function sends text to a service, that service receives both the question and candidate passages. Choose a provider allowed to see this data. The SDK never calls this function during ingestion, replay or `ctx.recall()`. For an example with a local encoder, see [the BGE guide](bge.md).
 

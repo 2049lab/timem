@@ -1,5 +1,14 @@
 # Testing temporal memory
 
+| Question | Data and protocol | 0.5.0 result |
+| --- | --- | --- |
+| Which observations belong together? | [Bilingual journal with five snapshots](evaluation.md) | 68.22% episode F1 and 62.18% cross-day F1 on the development fixture |
+| Can a second stream revise the first? | [UCI HAPT, simulated late sensor](hapt.md) | 19/19 historical views preserved, 290/290 onsets traced |
+| Can an event description find its source? | [LoCoMo, session hit in five turns](events.md) | 612/666 including supplied captions |
+| Can a question recover all supporting evidence? | [LongMemEval-S and LoCoMo](public.md) | 433/470 both-speaker sessions on LongMemEval-S and 932/1,535 individual turns on LoCoMo |
+
+The first three protocols are specific to these experiments. They have different targets and cannot be combined into a leaderboard score.
+
 For retrieval on public datasets, see [LongMemEval-S and LoCoMo](public.md). The local checks below use fictional records to test source selection, revisions and replay. They run without downloads or model calls.
 
 ## Finding evidence without tags
@@ -22,7 +31,7 @@ Each call can return up to six sources. We compare sets of complete references, 
 
 | Retrieval method | Hits | Extras | Precision | Complete | Exact | Abstentions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **0.4.0 default recall** | **51/52** | **2** | **96.2%** | **23/24** | **21/24** | **4/4** |
+| **0.4.0 and 0.5.0 default recall** | **51/52** | **2** | **96.2%** | **23/24** | **21/24** | **4/4** |
 | 0.3.0 default recall | 48/52 | 1 | 98.0% | 20/24 | 19/24 | 4/4 |
 | 0.2.0 search, manual keyword | 44/52 | 8 | 84.6% | 20/24 | 16/24 | 4/4 |
 | 0.2.0 search, whole question | 0/52 | 0 | — | 0/24 | 0/24 | 4/4 |
@@ -65,7 +74,7 @@ The [transfer check](../benchmarks/transfer.py) uses 36 fictional sources, one c
 
 | Version, limit 6 | Targets recovered | Precision | Complete answerable sets | Exact answerable sets | Correct empty results |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 0.4.0 default | 16/20 | 16/21 | 11/14 | 8/14 | 2/3 |
+| 0.4.0 and 0.5.0 default | 16/20 | 16/21 | 11/14 | 8/14 | 2/3 |
 | 0.3.0 default | 16/20 | 16/20 | 11/14 | 9/14 | 2/3 |
 
 The default in 0.4.0 recovered the same number of targets as 0.3.0 and returned one additional unrelated reference. Both versions returned nothing on three answerable questions. During 0.3 development, the first run recovered 14/20 targets. Inspecting that run exposed a length threshold that dropped a three-character parcel number. Fixing it recovered the collection notice and the pickup. We kept the questions and targets unchanged.

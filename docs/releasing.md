@@ -4,16 +4,24 @@ The distribution is `timem-core`. The Python import stays `from timem import Mem
 
 ## Install a release
 
-Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.4.0`.
+Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.5.0`.
 
 ```sh
 python -m pip install timem-core
 python -c 'from importlib.metadata import version; from timem import Memory; print(version("timem-core"))'
 ```
 
-For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.4.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
+For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.5.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
 
-If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.4.0`.
+If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.5.0`.
+
+## Upgrading from 0.4
+
+Back up the SQLite file, stop older writers and use one SDK version per database. An ordinary journal gains a materialized memory index on each user's first open. Earlier snapshots may require an in-memory reconstruction. Give the first open space and time for indexing. Original revisions remain available.
+
+Custom stream policies now include `want`. Reopen each affected user with the intended stream definitions and `rebuild=True` once. This runs the current stream processors over saved events and can change grouping and past interpretations. Rebuilding does not run recognizers against old attachments. Use a new revision with `want=` to explicitly request analysis of an original.
+
+Use `m.memories()` for persistent histories and `m.recall(question)` for a question-specific selection. The new episode boundaries can differ from earlier releases. Keep source references and cutoffs for citations. The `image` extra is optional.
 
 ## Upgrading from 0.3
 
@@ -38,7 +46,7 @@ python -m twine check --strict dist/*
 
 ## Publish to GitHub
 
-Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.4.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
+Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.5.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
 
 ## Promote a verified release to PyPI
 

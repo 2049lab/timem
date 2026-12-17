@@ -4,23 +4,38 @@ A source is the unit of correction. A segment is the unit of retrieval. Each seg
 
 ```mermaid
 flowchart LR
-    A[Source revisions] --> B[Visible event]
-    B --> C[Stream processor]
-    C --> D[Segments and points]
-    D --> K[Time-ordered cue index]
-    K -->|bounded lookup| H
-    K -->|question| E[Selected evidence in episodes]
-    E --> F[Story]
-    C -->|bounded read| H[Earlier segments]
-    H -->|hints| C
-    C --> W[Watched intervals]
-    W -->|on a matching write| R[Replay affected sources]
-    R --> C
+    A[Bytes or URI and supplied results] --> B[Requested recognition]
+    B --> C[Versioned event]
+    C --> D[Stream processor]
+    D --> E[Segments and points]
+    E --> F[Episode and memory state]
+    E --> G[Cue index]
+    G -->|earlier hints| D
+    D --> W[Watched intervals]
+    W -->|late input or edit| D
+    G --> H[Selected evidence]
+    F --> H
+    H --> I[Question overview]
 ```
 
-## One source of truth, several levels of detail
+## What a write produces
 
-A source revision holds the original. Its segments store small interpretations, point locators and optional links. A cue in the SQLite index addresses a segment at a time. Neither episodes nor prose summaries have an independent lifecycle. TiMem selects and compresses evidence **when the question arrives**. A correction therefore has no tree of generated summaries to repair.
+1. **Capture.** Store supplied bytes by digest inside one user's journal. Store the original JSON separately from enriched results when necessary. Never resolve a URI. [Recognizers](media.md) consume their declared inputs. A supplied transcript can satisfy a dependency without running ASR. Unavailable work yields a pending finding. Processor replay uses the captured results. Changing a model does not reinterpret old evidence automatically.
+2. **Interpret.** A stream emits findings with locators. The stored segments can carry points such as a transcript turn, a timecode or a measured value. Each segment inherits the entire source interval. Give independently timed inputs independent source keys. Cross-stream reads here use the processor's permissions and strict event-time past.
+3. **Join.** Visit segments in order of end time, stream, source and part. One row in `steps` records both the episode and memory after each segment. An episode groups evidence about one occurrence. A memory can span many episodes. `anchors` indexes cues from earlier steps. These links are grouping decisions. They confer no access and never create citations.
+4. **Carry forward.** Each row stores short dated excerpts of the opening, the previous account at a turning point and the latest account. Each quote uses at most 180 characters. The full text and links remain on the segments. `m.memories()` reads this stored account without needing a question. `m.recall(question)` builds a separate extract for that question.
+
+### What continues and what changes
+
+A typed observation uses the exact subject, name and unit as its key. For ordinary text, a processor link or explicit topic can identify a prior account. Otherwise, inspect up to four earlier postings for each of at most twelve cues, favoring identifiers. Shared titles, codes and overlapping terms suggest a match. The default considers only the first 1,024 characters and up to 32 distinct cues per segment. It can miss a connection or conflate two people. Measurements such as mean brightness can accompany a caption without making all similar photos one event.
+
+The first episode is `started`. Related inputs up to two hours apart usually stay together. A longer gap opens another episode in the memory. It is `continued` unless a changed reading or a textual cue such as “first” suggests `changed`. A different measured value can open an episode immediately. `uncertain` and `pending` episodes can be inspected, but do not replace the last supported episode in `Story.current`. The default text rules are heuristics. They do not resolve identities, calibrate confidence or infer causation.
+
+A fresh observation uses a new source. An edit uses a new **version of the same source**. An edit, late arrival or tombstone rebuilds the suffix from the earliest affected end time, reusing earlier anchors. Unchanged rows keep their original validity interval. A change can split or merge later episodes. Step validity follows observation time. A cutoff inside a page with multiple observation times may require a temporary fold of the visible segments. Descending single writes can repeatedly scan the suffix. Prefer `ingest` pages for backfills.
+
+A memory or episode ID derives from its first segment's user, stream, source and part. An earlier arrival, split, deletion or different segmentation can change the ID. Keep versioned source references for durable citations. [Run the late-photo example](../examples/evolution.py).
+
+## From a memory to a question
 
 Take three records, months apart. A report says that RX17 failed. An exchange connects RX17 and QX31. The latest application mentions QX31 and Kestrel. A query for Kestrel first matches the application. A second lookup using its distinctive identifier reopens the exchange. A third can find the report. If a correction breaks the connection, the next query loses that path. [Run this example](../examples/untagged.py).
 
@@ -51,7 +66,7 @@ A write takes one immediate transaction.
 2. Look for intervals watching the old or new end time in that stream. Include empty, filtered and limited queries. A new match might displace a previous winner.
 3. Follow those readers' own end times to find downstream readers. Mark each source once. This conservative invalidation can include readers whose output will stay the same.
 4. Archive affected projections with the observation time at which they ceased to apply, then remove the live copies and watches. Rebuild live heads by increasing end time. A dependency must finish strictly before the reader starts, so even mutually readable streams form an acyclic graph of **events**. Same-time and overlapping events can meet in an episode.
-5. Commit journal entries, segments, cue entries, validity intervals and watches together. A processor error rolls back the transaction.
+5. Commit originals, recognition results, journal entries, segments, cue entries, watches and episode states together. A processor error rolls back database changes. External actions cannot be rolled back.
 
 `Segment.basis` stores the returned hints for the invocation by default. A processor can select a subset for each finding with `citations=`. This changes displayed evidence while preserving all access checks and watches. A segment link addresses a version and part within a snapshot. Reprocessing can change the part without changing the direct source revision. Pass the same cutoff to `trace` and `get`. Trace rejects a missing or changed root and follows the stored links. A lexical association discovered during recall never creates a citation.
 
@@ -81,14 +96,16 @@ Return one finite number per passage, higher for better matches, or `None` to sk
 
 The function runs synchronously inside the read transaction. It cannot reopen memory in the same execution context. Only use trusted callbacks and explicitly authorize any network transfer. Keep caches within one authorization boundary. Ingestion, replay, `ctx.recall`, chronological reads and `search` stay independent of the model.
 
-### Assemble episodes
+### Read episodes and memories
 
-The limit counts selected segments before grouping, from 1 to 1,000. Defaults are 20 for search and trace, 100 for timeline and 50 for recall. Sort by event start. Each explicit topic keeps its own open episode. Without a topic, look among the 32 recently active groups for a shared link or sufficient text overlap with its last segment. A gap greater than the threshold after the furthest end starts a new episode. Simultaneous unrelated events can stay separate and related episodes can be months apart.
+`timeline` and `recall` reuse the saved episode membership for the snapshot. With a stream, topic or event window filter, they group only selected evidence to avoid carrying hidden records into the result. A custom `gap` regroups the selected members for display. If one to three results point to one memory, an unfiltered question may also recover a recent change or the opening, within the same limit. The limit counts selected segments before grouping, from 1 to 1,000. Defaults are 20 for search and trace, 100 for timeline and 50 for recall.
+
+`memories` returns up to 20 histories by default, newest first. A query ranks histories by their matching evidence. A history opens up to 1,000 of its latest segments, sets `truncated` when older members are omitted and then shows only the latest excerpt. Its `current` is the latest supported episode in that page. A question result from `recall` can span several memories. It has no single memory ID or current episode.
 
 Read budgets cap returned hints and overview size. They do not cap SQLite work, processor cost or original payload size. Literal search and some historical queries can scan many rows. A wide read policy or long dependency chain can trigger substantial replay. Batch high-rate samples into meaningful windows.
 
 ## Deployment boundary
 
-Use a separate connection per thread and a local SQLite file. Readers see a consistent transaction. SQLite serializes writers. Processors run synchronously inside transactions, so avoid slow network I/O and side effects. A processor cannot reenter the public memory API in the same execution context.
+Use a separate connection per thread and a local SQLite file. Readers see a consistent transaction. SQLite serializes writers. Processors and recognizers run synchronously inside transactions, so avoid slow network I/O and side effects. A processor cannot reenter the public memory API in the same execution context.
 
 A handle created with `user=` rejects any other user. A shared handle routes each call using `user_id=`, defaulting to the separate `default` journal. Each query sees one user. SQLite files are unencrypted and contain the original journal, including retired revisions. Protect the file and implement access control before constructing a handle. This library cannot sandbox Python code. The first release has no distributed coordination, schema migration service or physical purge API.

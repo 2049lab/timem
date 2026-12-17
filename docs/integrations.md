@@ -45,6 +45,25 @@ A call without `user_id` on a shared handle uses the default journal. References
 - Replaying a known revision with identical content returns its original reference, even after a later edit. An unchanged higher revision reuses the local version. A previously unseen older revision, conflicting retry or attempt to overwrite local edits raises `Conflict`. Give each key one writer.
 - Send an explicit tombstone for a removal. Missing rows in partial pages have no effect. A deleted key stays reserved. Prior originals and import receipts remain on disk. If revocation requires physical removal, use an isolated disposable database and discard it under your app's retention policy.
 
+## Decide where the raw material lives
+
+A host can supply a stable URI and already authorized observations, with no raw copy in TiMem. Alternatively, pass `content=` bytes to store a versioned original. `m.content(ref, as_of=...)` reads that revision. The SDK never fetches an arbitrary address. Keep bytes separate from JSON. `to_json` serializes SDK results and cannot encode binary input changes.
+
+```python
+from timem import Change, Memory
+
+clip = Change("audio", "session-7", 1, at="2025-01-01T08:00:00Z",
+              end="2025-01-01T08:01:11Z", uri="archive:session-7",
+              data={"chunks": [{"speaker": "A", "seconds": 32, "text": "Turn left."}]},
+              want=("transcript", "acoustic"))
+with Memory(user="guide") as m:
+    ref, = m.ingest([clip])
+    assert m.get(ref).data["pending"] == {"acoustic": "unavailable"}
+    assert m.search("left")[0].ref == ref
+```
+
+Here the timed transcript already exists. The missing waveform prevents a level measurement. If the host grants raw access later, send a newer full change with the authorized bytes and the supplied transcript. The host controls identity, permissions, retention and revocation. Keep each independently revocable scope in its own database. Grouping uses the whole authorized user journal. A stream filter alone cannot protect a data source from other consumers of the file.
+
 ## Keep each frame on its own clock
 
 Two frames from one shoot can be 71 seconds apart. Give each upstream entry a stable `source` and a separate `Change`. Keep mutable grouping in `data`. Pass the existing caption as `text` so the image processor can index it directly without opening the file or running recognition again.

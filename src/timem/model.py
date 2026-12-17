@@ -60,6 +60,8 @@ class Change:
     uri: str | None = None
     data: dict[str, Any] | None = None
     deleted: bool = False
+    content: bytes | None = None
+    want: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         label(self.stream)
@@ -69,8 +71,13 @@ class Change:
         if type(self.deleted) is not bool:
             raise TypeError("deleted must be a boolean")
         if self.deleted:
-            if self.text != "" or any(
-                v is not None for v in (self.at, self.end, self.topic, self.uri, self.data)
+            if (
+                self.text != ""
+                or self.content is not None
+                or self.want
+                or any(
+                    v is not None for v in (self.at, self.end, self.topic, self.uri, self.data)
+                )
             ):
                 raise ValueError(
                     "deletions only accept stream, source, revision and observed_at"
@@ -127,11 +134,15 @@ class Stream:
     lookback: timedelta = timedelta(days=1)
     limit: int = 8
     version: str = "1"
+    want: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         label(self.name)
         label(self.kind)
         label(self.version)
+        if isinstance(self.want, str):
+            raise TypeError("want must be a tuple of result names")
+        object.__setattr__(self, "want", tuple(label(k) for k in self.want))
         if isinstance(self.read, str):
             raise TypeError("use a tuple of readable streams, e.g. ('chat',)")
         object.__setattr__(self, "read", tuple(self.read))
@@ -193,11 +204,13 @@ class Episode:
     at: datetime
     end: datetime
     segments: tuple[Segment, ...]
+    id: str = ""
+    phase: str = "started"
 
     @property
     def summary(self) -> str:
         return " / ".join(
-            ("[pending] " if s.status == "pending" else "")
+            (f"[{s.status}] " if s.status != "ready" else "")
             + (s.text if len(s.text) <= 240 else s.text[:239] + "…")
             for s in self.segments
         )
@@ -209,6 +222,7 @@ class Story:
     episodes: tuple[Episode, ...]
     truncated: bool
     overview: str = ""
+    id: str = ""
 
     def __post_init__(self) -> None:
         if self.episodes and not self.overview:
@@ -217,6 +231,17 @@ class Story:
                 "overview",
                 "\n".join(f"{ep.at.isoformat()}  {ep.summary}" for ep in self.episodes),
             )
+
+    @property
+    def current(self) -> Episode | None:
+        """Last supported episode of a single memory. Unresolved inputs cannot replace it."""
+        if not self.id:
+            return None
+        return max(
+            (ep for ep in reversed(self.episodes) if ep.phase not in ("pending", "uncertain")),
+            key=lambda ep: ep.end,
+            default=None,
+        )
 
     @property
     def sources(self) -> tuple[Ref, ...]:
@@ -230,6 +255,7 @@ def _json_value(value: Any) -> Any:
         result = {f.name: getattr(value, f.name) for f in fields(value)}
         if isinstance(value, Story):
             result["sources"] = value.sources
+            result["current_id"] = value.current.id if value.current else None
         if isinstance(value, Episode):
             result["summary"] = value.summary
         return result

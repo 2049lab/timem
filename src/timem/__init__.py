@@ -1,6 +1,7 @@
 """Local temporal memory for Python."""
 
 from .context import Context
+from .media import Recognizer
 from .memory import Memory
 from .model import (
     Change,
@@ -31,6 +32,7 @@ __all__ = [
     "Memory",
     "Point",
     "Processor",
+    "Recognizer",
     "Ref",
     "Segment",
     "Story",
