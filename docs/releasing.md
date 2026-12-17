@@ -4,14 +4,14 @@ The distribution is `timem-core`. The Python import stays `from timem import Mem
 
 ## Install a release
 
-Copy the wheel URL from [GitHub Releases](https://github.com/2049lab/timem/releases). For version 0.2.0, run the following in a new virtual environment.
+Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.2.0`.
 
 ```sh
-python -m pip install https://github.com/2049lab/timem/releases/download/v0.2.0/timem_core-0.2.0-py3-none-any.whl
+python -m pip install timem-core
 python -c 'from importlib.metadata import version; from timem import Memory; print(version("timem-core"))'
 ```
 
-For offline installation, download the wheel in advance and run `python -m pip install --no-index ./timem_core-0.2.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
+For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.2.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
 
 If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.2.0`.
 

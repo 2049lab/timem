@@ -9,10 +9,10 @@
 需要 Python 3.9 及以上版本，SQLite 需支持 JSON 函数。没有第三方运行时依赖，示例离线运行。
 
 ```sh
-python -m pip install https://github.com/2049lab/timem/releases/download/v0.2.0/timem_core-0.2.0-py3-none-any.whl
+pip install timem-core
 ```
 
-发行包名为 `timem-core`，在代码中用 `import timem`。建议在新虚拟环境中使用上面的安装命令。[PyPI 上的 timem](https://pypi.org/project/timem/) 是另一个项目，同一环境混装会有冲突。
+建议在新虚拟环境中安装 [timem-core](https://pypi.org/project/timem-core/)，在代码中用 `import timem`。[PyPI 上的 timem](https://pypi.org/project/timem/) 是另一个项目，同一环境混装会有冲突。
 
 ```python
 from timem import Memory

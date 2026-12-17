@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/2049lab/timem/actions/workflows/ci.yml"><img src="https://github.com/2049lab/timem/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/2049lab/timem/releases"><img src="https://img.shields.io/github/v/release/2049lab/timem?color=4568a8" alt="Latest GitHub release"></a>
+  <a href="https://pypi.org/project/timem-core/"><img src="https://img.shields.io/pypi/v/timem-core?color=4568a8" alt="Latest PyPI release"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-476b92" alt="Python 3.9 or later">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-32766e" alt="MIT license"></a>
 </p>
@@ -24,10 +24,10 @@ TiMem is a local Python SDK for keeping both histories. Bring chat, photos, reco
 
 ## Try it
 
-Install the `timem-core` wheel from [GitHub Releases](https://github.com/2049lab/timem/releases/tag/v0.2.0) in a fresh Python environment.
+Install [timem-core from PyPI](https://pypi.org/project/timem-core/) in a fresh Python environment.
 
 ```sh
-python -m pip install https://github.com/2049lab/timem/releases/download/v0.2.0/timem_core-0.2.0-py3-none-any.whl
+pip install timem-core
 ```
 
 ```python
