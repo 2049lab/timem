@@ -4,16 +4,20 @@ The distribution is `timem-core`. The Python import stays `from timem import Mem
 
 ## Install a release
 
-Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.2.0`.
+Install the latest version from [PyPI](https://pypi.org/project/timem-core/) in a fresh virtual environment. To pin a specific version, use `python -m pip install timem-core==0.3.0`.
 
 ```sh
 python -m pip install timem-core
 python -c 'from importlib.metadata import version; from timem import Memory; print(version("timem-core"))'
 ```
 
-For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.2.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
+For offline installation, download the wheel from [GitHub Releases](https://github.com/2049lab/timem/releases) in advance and run `python -m pip install --no-index ./timem_core-0.3.0-py3-none-any.whl`. Each release includes SHA-256 checksums for the wheel, source distribution and explainer video. The SDK does not bundle the video.
 
-If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.2.0`.
+If you prefer to build directly from the release source, install the Git tag with `python -m pip install git+https://github.com/2049lab/timem.git@v0.3.0`.
+
+## Upgrade an existing journal
+
+Back up the SQLite file before opening it with 0.3. Existing 0.2 sources and processor policies are retained. The first open for each user adds cue entries for existing projections. Access to older observation times can require replay. Use a single SDK version with a given database. To reinterpret all existing messages with the new turn boundaries, explicitly reopen the relevant user with `rebuild=True` and the desired streams. This can change past interpretations.
 
 ## Build from a checkout
 
@@ -28,7 +32,7 @@ python -m twine check --strict dist/*
 
 ## Publish to GitHub
 
-Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.2.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
+Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.3.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
 
 ## Promote a verified release to PyPI
 

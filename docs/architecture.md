@@ -7,7 +7,9 @@ flowchart LR
     A[Source revisions] --> B[Visible event]
     B --> C[Stream processor]
     C --> D[Segments and points]
-    D --> E[Episodes by topic and gap]
+    D --> K[Time-ordered cue index]
+    K -->|bounded lookup| H
+    K -->|question| E[Selected evidence in episodes]
     E --> F[Story]
     C -->|bounded read| H[Earlier segments]
     H -->|hints| C
@@ -15,6 +17,14 @@ flowchart LR
     W -->|on a matching write| R[Replay affected sources]
     R --> C
 ```
+
+## One source of truth, several levels of detail
+
+A source revision holds the original. Its segments store small interpretations, point locators and optional links. A cue in the SQLite index addresses a segment at a time. Neither episodes nor prose summaries have an independent lifecycle. TiMem selects and compresses evidence **when the question arrives**. A correction therefore has no tree of generated summaries to repair.
+
+Take three records, months apart. A report says that RX17 failed. An exchange connects RX17 and QX31. The latest application mentions QX31 and Kestrel. A query for Kestrel first matches the application. A second lookup using its distinctive identifier reopens the exchange. A third can find the report. If a correction breaks the connection, the next query loses that path. [Run this example](../examples/untagged.py).
+
+The distinction between coarse retrieval and fine reading is related to [Hierarchical Chunk Attention Memory](https://arxiv.org/abs/2105.14039). The implementation here uses a sparse text index and deterministic sampling. It trains no neural network. A processor that consults an earlier finding can carry a small judgment forward while retaining links to the original inputs.
 
 ## Two clocks
 
@@ -40,21 +50,37 @@ A write takes one immediate transaction.
 1. Verify the user and stream configuration, check the current version and append the revision.
 2. Look for intervals watching the old or new end time in that stream. Include empty, filtered and limited queries. A new match might displace a previous winner.
 3. Follow those readers' own end times to find downstream readers. Mark each source once. This conservative invalidation can include readers whose output will stay the same.
-4. Remove affected projections and watches. Rebuild live heads by increasing end time. A dependency must finish strictly before the reader starts, so even mutually readable streams form an acyclic graph of **events**. Same-time and overlapping events can meet in an episode.
-5. Commit the journal, segments and watches together. A processor error rolls back all three.
+4. Archive affected projections with the observation time at which they ceased to apply, then remove the live copies and watches. Rebuild live heads by increasing end time. A dependency must finish strictly before the reader starts, so even mutually readable streams form an acyclic graph of **events**. Same-time and overlapping events can meet in an episode.
+5. Commit journal entries, segments, cue entries, validity intervals and watches together. A processor error rolls back the transaction.
 
-`Segment.basis` records the union of returned hints for the entire invocation. A segment link addresses a version and part within a snapshot. Resolve it with `trace` in the same snapshot. Reprocessing can change a part without changing its direct source revision. Save the cutoff for a reproducible historical read. `trace` rejects a missing or changed root and reads edges from storage. It records dependencies, including evidence that a processor considered and discarded.
+`Segment.basis` stores the returned hints for the invocation by default. A processor can select a subset for each finding with `citations=`. This changes displayed evidence while preserving all access checks and watches. A segment link addresses a version and part within a snapshot. Reprocessing can change the part without changing the direct source revision. Pass the same cutoff to `trace` and `get`. Trace rejects a missing or changed root and follows the stored links. A lexical association discovered during recall never creates a citation.
 
-## Read path and cost
+## Read path
 
-- The current projection has user/time, stream/time and topic/time indexes. Current reads use it directly. Literal substring matching can scan candidate segments. Raw originals are loaded only when requested or reprocessed.
-- If later observations exist, a historical read projects visible events into an isolated in-memory index. This costs a replay of visible inputs. It uses the **currently configured** processor code and rules. Keep processors deterministic and version their inputs. No model version or external state is recovered automatically.
-- A query selects the most recent matching segments by end, stream, source and part. Limits are 1–1,000. Defaults are 20 for search and trace, 100 for timeline and 50 for recall. Recall fetches one extra match to detect truncation. Narrow the time range for older stages.
-- Grouping sorts the selected segments by start time. Each topic keeps its own open episode. A gap larger than the configured threshold after the furthest end starts another episode. Untagged sources only group with themselves. No stored episode can outlive a correction.
-- A wide read policy, long dependency chain or large batch can cause expensive replay. The read budget caps returned hints, without bounding database scan cost or arbitrary processor work. Batch high-rate samples into meaningful windows.
+### Select a snapshot
+
+Live queries read the current projection. For a past cutoff, an indexed view merges current segments activated by that time with retired ones whose observation intervals contain the cutoff. The end of each interval is exclusive. The index stores the retirement time alongside each cue so a previous judgment cannot acquire the words of its successor.
+
+When a stored interval is incomplete, the read reconstructs visible events in an isolated in-memory database using the current processor code. This can happen for an explicitly backdated observation, history predating a migration or policy rebuild, or an intermediate time within a page with several changes to the same judgment. Normal late arrivals observed today are handled by validity intervals. See the [10,000-event comparison](snapshots.md) for the read and storage tradeoff.
+
+### Look up cues
+
+1. Normalize case and Unicode. Index English words, overlapping Chinese and Japanese character pairs and identifiers. Retain at most 256 distinct cues per segment, split between the beginning and end of the distinct terms. Full text remains accessible to literal search. Split unusually long material at natural boundaries.
+2. Apply the user, event window, snapshot and optional stream or topic filters to every lookup. Processor reads also enforce allowed origins and the strict past. Use up to 24 question terms. A short name can start retrieval. Longer questions require at least two shared terms. Weight overlap using term specificity and frequency within the visible sample.
+3. For each common cue, sample the newest 8, 24 or 64 entries by effort, the oldest entry and a few near one hour, one day, one week, 30 days and one year before the latest match. The empty query uses a shared index entry to sample the journal. Older matches cost fewer slots as their distance grows. A rare query can directly reach a single old record.
+4. `low` stops with direct matches. `normal` and `high` follow one or two rounds of earlier citations and distinctive shared cues. Associations can run in either time direction within the eligible snapshot. Each round probes at most six cues and four citations per starting segment, from up to four starting segments. Weaker paths lose weight. A high effort search can still miss a weak link or add irrelevant material.
+5. Pick evidence by relevance and recency. When many updates compete, reserve room for the beginning and suppress repeated progress reports. The overview spends more characters on recent evidence and extracts from matching points. Lines are shown in time order in UTC. `budget` counts Unicode characters, including displayed dates, ellipses and line breaks. It limits only `overview`. Episodes retain the selected segments and `sources` retains all their distinct references. `truncated` flags sampling, dropped matches or shortened excerpts. A false value is no guarantee of semantic completeness.
+
+`search` first tries a case-insensitive literal substring in topics, segment text and points. A multi-term miss can fall back to direct ranked matches. Pass `literal=True` for strict substring behavior. `recall(topic="...")` applies an exact filter. A positional query that matches a visible topic name also scopes recall to that topic for compatibility. Other questions need no labels.
+
+### Assemble episodes
+
+The limit counts selected segments before grouping, from 1 to 1,000. Defaults are 20 for search and trace, 100 for timeline and 50 for recall. Sort by event start. Each explicit topic keeps its own open episode. Without a topic, look among the 32 recently active groups for a shared link or sufficient text overlap with its last segment. A gap greater than the threshold after the furthest end starts a new episode. Simultaneous unrelated events can stay separate and related episodes can be months apart.
+
+Read budgets cap returned hints and overview size. They do not cap SQLite work, processor cost or original payload size. Literal search and some historical queries can scan many rows. A wide read policy or long dependency chain can trigger substantial replay. Batch high-rate samples into meaningful windows.
 
 ## Deployment boundary
 
 Use a separate connection per thread and a local SQLite file. Readers see a consistent transaction. SQLite serializes writers. Processors run synchronously inside transactions, so avoid slow network I/O and side effects. A processor cannot reenter the public memory API in the same execution context.
 
-Each handle is bound to one user. SQLite files are unencrypted and contain the original journal, including retired revisions. Protect the file and implement access control before constructing a handle. This library cannot sandbox Python code. The first release has no distributed coordination, schema migration service or physical purge API.
+A handle created with `user=` rejects any other user. A shared handle routes each call using `user_id=`, defaulting to the separate `default` journal. Each query sees one user. SQLite files are unencrypted and contain the original journal, including retired revisions. Protect the file and implement access control before constructing a handle. This library cannot sandbox Python code. The first release has no distributed coordination, schema migration service or physical purge API.

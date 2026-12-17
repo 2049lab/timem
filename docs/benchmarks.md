@@ -1,8 +1,99 @@
 # Testing temporal memory
 
-Two checks answer different questions. The external benchmark asks which fact held at a given time. The local replay check asks whether a change to one stream repairs the downstream story and preserves past snapshots.
+## Finding evidence without tags
 
-## Agent Memory Benchmark v1
+Can a question about a bicycle library lead back to the photo of a repair schedule, even when the caption never mentions the library? The [untagged check](../benchmarks/untagged.py) asks for the exact source revisions that connect the two.
+
+We wrote 72 fictional entries in one journal over seven months. Chat, notes, documents, activities, human photo descriptions and transcripts go in as plain text. The only other inputs are stream names, numeric source IDs and timestamps. There are no topic labels, relationships, embeddings or answer fields.
+
+The fixture contains 28 question and cutoff pairs, split evenly between Chinese and English. Each of seven groups has four cases.
+
+- **Scattered evidence** requires three sources across months of intervening entries.
+- **Bridges** link three sources by a name introduced along the way. The last entry omits the original subject.
+- **Namesakes** share a name across unrelated activities.
+- **Corrections, late arrivals and deletions** repeat a question at two knowledge cutoffs after all writes have finished.
+- **Absent evidence** checks whether an unsupported question brings back unrelated sources.
+
+### Scoring
+
+Each call can return up to six sources. We compare sets of complete references, including versions. Returning an old revision instead of the expected revision costs both a miss and a false positive. Across the 24 answerable cases there are 52 target references. Recall counts hits out of 52. Precision counts hits out of all returned references across the 28 cases. An empty result has undefined precision. Complete cases contain every target. Exact cases also exclude unrelated sources. Abstentions count only the four unsupported questions.
+
+| Retrieval method | Hits | Extras | Precision | Complete | Exact | Abstentions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.3 recall, low | 44/52 | 0 | 100% | 19/24 | 19/24 | 4/4 |
+| 0.3 recall, normal | 48/52 | 1 | 98.0% | 20/24 | 19/24 | 4/4 |
+| 0.3 recall, high | 50/52 | 2 | 96.2% | 22/24 | 20/24 | 4/4 |
+| 0.2.0 search, manual keyword | 44/52 | 8 | 84.6% | 20/24 | 16/24 | 4/4 |
+| 0.2.0 search, whole question | 0/52 | 0 | — | 0/24 | 0/24 | 4/4 |
+| 0.2.0 recall, whole question | 0/52 | 0 | — | 0/24 | 0/24 | 4/4 |
+
+All three 0.3 modes received the original questions. Increasing effort from low to high raised bridge coverage from 5/12 to 11/12. High still missed a bridge record and a record visible before deletion. One unrelated bridge result and one namesake caused its two false positives. Every returned revision was visible at the requested cutoff.
+
+Version 0.2.0 used exact topics for recall and literal substrings for search. Both returned nothing for full questions, as expected on this fixture. For a more useful comparison we also gave search a hand-picked keyword per question. This assisted baseline found four of twelve bridge references and returned eight unrelated namesake matches.
+
+**These are development results.** We froze the entries, operations, questions, keywords and expected references before scoring. We then used aggregate results from this set to improve filtering and expansion in 0.3. The [fixture test](../tests/test_untagged_bench.py) pins the original SHA-256 digest. Several cases share a scenario. This check measures source retrieval only. It cannot establish answer quality, summary quality or accuracy on unseen journals.
+
+### Reproduce
+
+Run all three effort levels from the repository root. Add `--details` to inspect missing and extra source versions for every imperfect result.
+
+```sh
+PYTHONPATH=src python benchmarks/untagged.py --details
+```
+
+For the previous release use a separate interpreter and ignore local Python paths. We verified the wheel against [PyPI 0.2.0](https://pypi.org/project/timem-core/0.2.0/).
+
+```sh
+python -m venv .venv/baseline
+.venv/baseline/bin/python -m pip install timem-core==0.2.0
+.venv/baseline/bin/python -I benchmarks/untagged.py --legacy --details
+```
+
+## A second set of everyday questions
+
+The [transfer check](../benchmarks/transfer.py) uses 36 fictional sources, one correction and 17 English, Chinese and mixed-language questions. Fourteen are answerable and three ask for absent evidence. The author had previously seen the retrieval implementation. The cases and expected revisions were fixed before the first run. This is an internal check of how well the rules transfer to different wording.
+
+| High effort, limit 6 | Targets recovered | Precision | Exact answerable sets | Correct empty results |
+| --- | ---: | ---: | ---: | ---: |
+| First run with ranking frozen | 14/20 | 14/18 | 8/14 | 2/3 |
+| After fixing short alphanumeric identifiers | 16/20 | 16/20 | 9/14 | 2/3 |
+
+A three-character parcel number was being rejected by a length threshold. Giving mixed letters and numbers the same weight as longer identifiers recovered both the collection notice and the pickup. The second row includes this change made after inspecting the first run. We kept the questions and targets unchanged. No source names or test-specific vocabulary are part of the algorithm.
+
+A paraphrase of a lost-key question had almost no overlap with the note. Asking who gave someone a lamp returned records about a repair. Those records were related to the object but contained no answer. Treat a retrieved passage as a candidate to inspect.
+
+```sh
+PYTHONPATH=src python benchmarks/transfer.py
+```
+
+See also [the historical lookup benchmark](snapshots.md) for a separate 0.2 to 0.3 comparison of processor calls and latency.
+
+## Offline cross-stream replay
+
+From the timem checkout, run the [local check](../benchmarks/replay.py) with Python 3.9 or newer.
+
+```sh
+PYTHONPATH=src python benchmarks/replay.py --seed 7 --trials 64
+```
+
+A ticket reads a notice, which reads the most recent room assignment for its workshop during the previous 30 minutes. Each processor requests one hint. The fixture includes another topic, an expired observation and an event at the notice's exact start time.
+
+Each trial evaluates the initial ticket, a late assignment, a correction, a move outside the window, a move back, a competing report and two deletions. The generator varies event times and whether an earlier fallback exists. After both deletions, the runner queries all eight past checkpoints again.
+
+| Mode | Exact result and evidence path |
+| --- | ---: |
+| Immediately after each batch | 512/512 |
+| Reconstructed later with `as_of` | 512/512 |
+
+A plain Python reference scans the observed prefix using integer minutes. A check passes only if the ticket text and every ordered stream, source and revision in its trace match. The command emits per-phase counts as JSON and exits with an error on any miss. A [negative control](../tests/test_benchmark.py) demonstrates the check catches queries that ignore the knowledge cutoff.
+
+These are repeatable checks of a single dependency pattern with variations. They measure correctness of replay and invalidation. They do not estimate success rates on independent conversations or throughput on a large database.
+
+## Archived 0.2.0 results with structured facts
+
+### Agent Memory Benchmark v1
+
+This separate test supplied a predicate schema and structured facts. It measured the 0.2.0 SDK plus a custom adapter. Its scores do not measure untagged retrieval.
 
 We ran the [upstream v1.0 scorer and dataset](https://github.com/memvara/memvara/tree/a92d2f8a1e056ec845a7a768844ab99ddba836cd/benchmarks/agent_memory) with strict matching. All five configurations received the same 262 synthetic observations and 100 questions in a single memory per system. The runner strips the answer key before calling each adapter. Each system produced identical answers on two runs.
 
@@ -39,7 +130,7 @@ We used a locally built timem-core 0.2.0 wheel, Python 3.13.13 and NumPy 2.5.2. 
 ```sh
 python3.13 -m venv .venv/amb
 . .venv/amb/bin/activate
-python -m pip install . numpy==2.5.2
+python -m pip install timem-core==0.2.0 numpy==2.5.2
 export PYTHONPATH="$PWD/benchmarks"
 git clone https://github.com/memvara/memvara.git .venv/amb/upstream
 cd .venv/amb/upstream
@@ -48,27 +139,6 @@ python -m benchmarks.agent_memory --system timem_amb:Timem \
   --system memvara --system memvara-anchored --system vector-rag --system naive \
   --match strict --compare --repeat-check
 ```
-
-## Offline cross-stream replay
-
-From the timem checkout, run the [local check](../benchmarks/replay.py) with Python 3.9 or newer.
-
-```sh
-PYTHONPATH=src python benchmarks/replay.py --seed 7 --trials 64
-```
-
-A ticket reads a notice, which reads the most recent room assignment for its workshop during the previous 30 minutes. Each processor requests one hint. The fixture includes another topic, an expired observation and an event at the notice's exact start time.
-
-Each trial evaluates the initial ticket, a late assignment, a correction, a move outside the window, a move back, a competing report and two deletions. The generator varies event times and whether an earlier fallback exists. After both deletions, the runner queries all eight past checkpoints again.
-
-| Mode | Exact result and evidence path |
-| --- | ---: |
-| Immediately after each batch | 512/512 |
-| Reconstructed later with `as_of` | 512/512 |
-
-A plain Python reference scans the observed prefix using integer minutes. A check passes only if the ticket text and every ordered stream, source and revision in its trace match. The command emits per-phase counts as JSON and exits with an error on any miss. A [negative control](../tests/test_benchmark.py) demonstrates the check catches queries that ignore the knowledge cutoff.
-
-These are repeatable checks of a single dependency pattern with variations. They measure correctness of replay and invalidation. They do not estimate success rates on independent conversations or throughput on a large database.
 
 ## Evaluating a complete assistant
 

@@ -6,14 +6,16 @@ import hashlib
 import json
 import sqlite3
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
+from copy import copy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from uuid import uuid4
 
-from . import storage
+from . import processors, retrieval, storage
 from .model import (
     Change,
     Conflict,
@@ -30,7 +32,6 @@ from .model import (
 )
 
 _GAP = timedelta(hours=2)
-_FOREVER = stamp(datetime.max.replace(tzinfo=timezone.utc))
 
 
 def _now() -> datetime:
@@ -69,16 +70,27 @@ def _episodes(segments: list[Segment], gap: timedelta) -> tuple[Episode, ...]:
     if gap < timedelta(0):
         raise ValueError("gap must be nonnegative")
     groups: list[list[Segment]] = []
-    current: dict[object, tuple[datetime, list[Segment]]] = {}
+    active: dict[object, tuple[datetime, list[Segment]]] = {}
     for s in sorted(segments, key=lambda s: (s.at, s.end, s.ref.stream, s.ref.source, s.part)):
-        key = s.topic if s.topic is not None else s.ref
-        if key not in current or s.at - current[key][0] > gap:
+        key: object = s.topic if s.topic is not None else s.link
+        if s.topic is None:
+            # Only examine recent unlabelled neighbours. Proximity alone is insufficient.
+            for candidate in islice(reversed(active), 32):
+                end, parts = active[candidate]
+                if (
+                    parts[0].topic is None
+                    and s.at - end <= gap
+                    and retrieval.related(parts[-1], s)
+                ):
+                    key = candidate
+                    break
+        if key not in active or s.at - active[key][0] > gap:
             groups.append([s])
-            current[key] = s.end, groups[-1]
+            active[key] = s.end, groups[-1]
         else:
-            end, parts = current[key]
+            end, parts = active.pop(key)
             parts.append(s)
-            current[key] = max(end, s.end), parts
+            active[key] = max(end, s.end), parts
     return tuple(Episode(g[0].topic, g[0].at, max(s.end for s in g), tuple(g)) for g in groups)
 
 
@@ -89,13 +101,14 @@ class Memory:
         self,
         path: str | Path = ":memory:",
         *,
-        user: str = "default",
+        user: str | None = None,
         streams: Iterable[Stream] = (),
         rebuild: bool = False,
     ):
         if storage.PROCESSING.get():
             raise RuntimeError("use Context.history inside processors")
-        self._user = label(user)
+        self._bound = user is not None
+        self._user = "default" if user is None else label(user)
         self._streams: dict[str, Stream] = {}
         for s in streams:
             if s.name in self._streams:
@@ -105,20 +118,37 @@ class Memory:
         self._db = storage.connect(str(path))
         self._index = storage.Index(self._db, self._user, self._streams)
         try:
-            with self._transaction(write=True, initializing=True):
-                if rebuild or self._policy() is None:
-                    self._db.execute(
-                        "INSERT OR REPLACE INTO policies VALUES (?,?)",
-                        (self._user, self._signature),
-                    )
-                    self._db.execute("DELETE FROM segments WHERE user=?", (self._user,))
-                    self._db.execute("DELETE FROM watches WHERE user=?", (self._user,))
-                    for item in storage.visible(self._db, self._user, _FOREVER):
-                        self._index.project(item)
-                self._verify()
+            self._initialize(rebuild)
         except BaseException:
             self._db.close()
             raise
+
+    def _initialize(self, rebuild: bool) -> None:
+        with self._transaction(write=True, initializing=True):
+            if rebuild or self._policy() is None:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO policies VALUES (?,?)",
+                    (self._user, self._signature),
+                )
+                self._index.rebuild()
+            self._verify()
+            retrieval.migrate(self._db, self._user)
+
+    def _scope(self, user_id: str | None) -> Memory:
+        """Select a tenant for one call without mutating the shared handle."""
+        if user_id is None or label(user_id) == self._user:
+            return self
+        if self._bound:
+            raise PermissionError("memory is bound to another user")
+        if storage.PROCESSING.get():
+            raise RuntimeError("use Context.history or Context.recall inside processors")
+        scoped = copy(self)
+        scoped._user = user_id
+        scoped._bound = True
+        scoped._index = storage.Index(self._db, user_id, self._streams)
+        if not self._db.execute("SELECT 1 FROM cue_users WHERE user=?", (user_id,)).fetchone():
+            scoped._initialize(False)
+        return scoped
 
     def __enter__(self) -> Memory:
         return self
@@ -181,9 +211,11 @@ class Memory:
 
     def add(
         self,
-        text: str = "",
+        text: str | list[Any] | dict[str, Any] = "",
         *,
-        stream: str = "notes",
+        messages: list[Any] | dict[str, Any] | None = None,
+        user_id: str | None = None,
+        stream: str | None = None,
         source: str | None = None,
         at: Time | None = None,
         end: Time | None = None,
@@ -193,7 +225,21 @@ class Memory:
         data: dict[str, Any] | None = None,
     ) -> Ref:
         """Append a source. An exact retry of the current content returns its existing ref."""
-        stream = label(stream)
+        self = self._scope(user_id)
+        if messages is not None:
+            if text != "":
+                raise ValueError("pass text or messages once")
+            text = messages
+        if data is not None and not isinstance(data, dict):
+            raise TypeError("data must be a JSON object")
+        if messages is not None or not isinstance(text, str):
+            if data is not None and "messages" in data:
+                raise ValueError("duplicate messages")
+            data = {**(data or {}), "messages": processors.messages(text)}
+            text = ""
+            if stream is None:
+                stream = "chat"
+        stream = "notes" if stream is None else label(stream)
         source = label(source) if source is not None else uuid4().hex
         with self._transaction(write=True):
             old = storage.latest(self._db, self._user, stream, source)
@@ -216,8 +262,11 @@ class Memory:
                 raise Conflict("source already exists. Use update with its current ref")
             return self._store(None, item)
 
-    def ingest(self, changes: Iterable[Change | Mapping[str, Any]]) -> list[Ref]:
+    def ingest(
+        self, changes: Iterable[Change | Mapping[str, Any]], *, user_id: str | None = None
+    ) -> list[Ref]:
         """Atomically import a page of full snapshots. Each retry returns its original ref."""
+        self = self._scope(user_id)
         page = [row if isinstance(row, Change) else Change(**row) for row in changes]
         with self._transaction(write=True):
             now = _now()
@@ -317,6 +366,16 @@ class Memory:
                     changes["end"] = changes["at"] + (old.end - old.at)
             if "end" in changes:
                 changes["end"] = instant(changes["end"])
+            if "messages" in changes:
+                if "text" in changes or "data" in changes:
+                    raise ValueError("change messages separately from text and data")
+                changes["data"] = {
+                    **old.data,
+                    "messages": processors.messages(changes.pop("messages")),
+                }
+                changes["text"] = ""
+            elif "text" in changes and "data" not in changes and "messages" in old.data:
+                changes["data"] = {k: v for k, v in old.data.items() if k != "messages"}
             item = replace(old, deleted=delete, **changes)
             if _same(item, old):
                 return ref
@@ -324,20 +383,34 @@ class Memory:
                 old, replace(item, ref=replace(ref, version=ref.version + 1), observed_at=seen)
             )
 
-    def update(self, ref: Ref, *, observed_at: Time | None = None, **changes: Any) -> Ref:
+    def update(
+        self,
+        ref: Ref,
+        *,
+        user_id: str | None = None,
+        observed_at: Time | None = None,
+        **changes: Any,
+    ) -> Ref:
         """Replace selected fields. Moving only 'at' keeps the previous duration."""
-        if changes.keys() - {"at", "end", "text", "topic", "uri", "data"}:
-            raise TypeError("only at, end, text, topic, uri and data can be changed")
+        self = self._scope(user_id)
+        if changes.keys() - {"messages", "at", "end", "text", "topic", "uri", "data"}:
+            raise TypeError("only at, end, text, messages, topic, uri and data can be changed")
         return self._revise(ref, observed_at, False, changes)
 
-    def delete(self, ref: Ref, *, observed_at: Time | None = None) -> Ref:
+    def delete(
+        self, ref: Ref, *, user_id: str | None = None, observed_at: Time | None = None
+    ) -> Ref:
         """Append a tombstone. Prior revisions remain in the journal."""
+        self = self._scope(user_id)
         return self._revise(
             ref, observed_at, True, dict(text="", topic=None, uri=None, data={})
         )
 
-    def versions(self, ref: Ref, *, as_of: Time | None = None) -> list[Event]:
+    def versions(
+        self, ref: Ref, *, user_id: str | None = None, as_of: Time | None = None
+    ) -> list[Event]:
         """Read the audit history of this source up to both time cutoffs."""
+        self = self._scope(user_id)
         self._check_user(ref)
         cutoff = stamp(_now() if as_of is None else as_of)
         with self._transaction():
@@ -348,8 +421,9 @@ class Memory:
             )
             return [storage.event(row) for row in rows]
 
-    def get(self, ref: Ref, *, as_of: Time | None = None) -> Event:
+    def get(self, ref: Ref, *, user_id: str | None = None, as_of: Time | None = None) -> Event:
         """Resolve an exact journal revision, including superseded ones."""
+        self = self._scope(user_id)
         self._check_user(ref)
         cutoff = stamp(_now() if as_of is None else as_of)
         with self._transaction():
@@ -366,18 +440,8 @@ class Memory:
     def _snapshot(self, as_of: Time | None) -> Iterator[tuple[sqlite3.Connection, str]]:
         with self._transaction():
             cutoff = stamp(_now() if as_of is None else as_of)
-            later = self._db.execute(
-                "SELECT 1 FROM events WHERE user=? AND observed>? LIMIT 1", (self._user, cutoff)
-            ).fetchone()
-            if not later:
-                yield self._db, cutoff
-                return
-            # Never mix a historical head with conclusions derived from today's evidence.
-            with closing(storage.connect(":memory:")) as scratch:
-                index = storage.Index(scratch, self._user, self._streams)
-                for item in storage.visible(self._db, self._user, cutoff):
-                    index.project(item)
-                yield scratch, cutoff
+            with storage.snapshot(self._db, self._user, self._streams, cutoff) as db:
+                yield db, cutoff
 
     def _select(
         self,
@@ -388,46 +452,88 @@ class Memory:
         end: Time | None,
         as_of: Time | None,
         limit: int,
-    ) -> list[Segment]:
+        effort: str | None = None,
+        literal_only: bool = False,
+    ) -> tuple[list[Segment], bool]:
+        _check_limit(limit)
+        if not isinstance(query, str):
+            raise TypeError("expected a text query")
         with self._snapshot(as_of) as (db, cutoff):
-            sql = "SELECT * FROM segments WHERE user=? AND finish<=?"
+            where = "s.user=? AND s.finish<=?"
             params = [self._user, cutoff]
             if start is not None:
-                sql += " AND finish>=?"
+                where += " AND s.finish>=?"
                 params.append(stamp(start))
             if end is not None:
-                sql += " AND at<=?"
+                where += " AND s.at<=?"
                 params.append(stamp(end))
             if topic is not None:
-                sql += " AND topic=?"
+                where += " AND s.topic=?"
                 params.append(label(topic))
             if stream is not None:
-                sql += " AND stream=?"
+                where += " AND s.stream=?"
                 params.append(label(stream))
-            if query:
-                sql += " AND instr(searchable,?)>0"
-                params.append(query.casefold())
-            sql += " ORDER BY finish DESC,stream DESC,source DESC,part DESC LIMIT ?"
-            return [storage.segment(row) for row in db.execute(sql, (*params, limit))]
+            if effort is None:
+                literal = " AND instr(s.searchable,?)>0" if query else ""
+                sql = "SELECT s.* FROM segments s WHERE " + where + literal
+                sql += " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT ?"
+                args = [*params, query.casefold()] if query else params
+                result = [storage.segment(row) for row in db.execute(sql, (*args, limit))]
+                if (
+                    literal_only
+                    or result
+                    or not query
+                    or (len(query.split()) < 2 and len(retrieval.tokens(query)) < 2)
+                ):
+                    return result, False
+                effort = "low"
+            elif (
+                query
+                and topic is None
+                and db.execute(
+                    "SELECT 1 FROM segments s WHERE " + where + " AND s.topic=? LIMIT 1",
+                    (*params, query),
+                ).fetchone()
+            ):
+                # Compatibility with recall("tag") in 0.2.
+                where += " AND s.topic=?"
+                params.append(query)
+                query = ""
+            rows, clipped = retrieval.rank(
+                db,
+                self._user,
+                query,
+                where,
+                params,
+                limit,
+                effort,
+                historical=storage.is_historical(db),
+            )
+            return [storage.segment(row) for row in rows], clipped
 
     def search(
         self,
         query: str = "",
         *,
+        user_id: str | None = None,
         topic: str | None = None,
         stream: str | None = None,
         start: Time | None = None,
         end: Time | None = None,
         as_of: Time | None = None,
         limit: int = 20,
+        literal: bool = False,
     ) -> list[Segment]:
-        """Return recent segments matching a literal, case-insensitive substring."""
-        _check_limit(limit)
-        return self._select(query, topic, stream, start, end, as_of, limit)
+        """Prefer literal hits. For a multi-term question, fall back to direct cue matches."""
+        self = self._scope(user_id)
+        return self._select(
+            query, topic, stream, start, end, as_of, limit, literal_only=literal
+        )[0]
 
     def timeline(
         self,
         *,
+        user_id: str | None = None,
         start: Time | None = None,
         end: Time | None = None,
         topic: str | None = None,
@@ -437,6 +543,7 @@ class Memory:
         gap: timedelta = _GAP,
     ) -> list[Episode]:
         """Group the latest 'limit' matching segments, then return episodes oldest first."""
+        self = self._scope(user_id)
         segments = self.search(
             topic=topic, stream=stream, start=start, end=end, as_of=as_of, limit=limit
         )
@@ -444,23 +551,41 @@ class Memory:
 
     def recall(
         self,
-        topic: str,
+        query: str = "",
         *,
+        user_id: str | None = None,
+        topic: str | None = None,
+        stream: str | None = None,
         as_of: Time | None = None,
         start: Time | None = None,
         end: Time | None = None,
         limit: int = 50,
         gap: timedelta = _GAP,
+        effort: str = "normal",
+        budget: int | None = None,
     ) -> Story:
-        """Build a bounded, chronological account of an exact topic across streams."""
-        _check_limit(limit)
-        rows = self._select("", label(topic), None, start, end, as_of, limit + 1)
-        return Story(topic, _episodes(rows[:limit], gap), len(rows) > limit)
+        """Recall related evidence in time order, with a character-bounded overview."""
+        self = self._scope(user_id)
+        if effort not in ("low", "normal", "high"):
+            raise ValueError("effort must be low, normal or high")
+        if budget is not None and (type(budget) is not int or budget < 1):
+            raise ValueError("budget must be a positive character count")
+        rows, clipped = self._select(query, topic, stream, start, end, as_of, limit, effort)
+        overview, short = retrieval.summarize(
+            rows, query, budget or {"low": 800, "normal": 2000, "high": 6000}[effort]
+        )
+        return Story(query or topic or "", _episodes(rows, gap), clipped or short, overview)
 
     def trace(
-        self, segment: Segment, *, as_of: Time | None = None, limit: int = 20
+        self,
+        segment: Segment,
+        *,
+        user_id: str | None = None,
+        as_of: Time | None = None,
+        limit: int = 20,
     ) -> list[Segment]:
         """Follow processor reads breadth-first within the same snapshot, including the root."""
+        self = self._scope(user_id)
         self._check_user(segment.ref)
         _check_limit(limit)
         with self._snapshot(as_of) as (db, cutoff):

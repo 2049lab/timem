@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import deque
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
 from datetime import datetime
-from typing import Iterable
+from typing import Iterable, Iterator
 
-from . import processors
+from . import processors, retrieval
 from .context import Context
 from .model import Event, Finding, Hint, Link, Point, Ref, Segment, Stream, instant, stamp
 
@@ -37,8 +38,23 @@ CREATE TABLE IF NOT EXISTS segments (
     PRIMARY KEY (user,stream,source,part)
 );
 CREATE INDEX IF NOT EXISTS timeline ON segments(user,finish,stream,source,part);
-CREATE INDEX IF NOT EXISTS by_topic ON segments(user,topic,finish);
+CREATE INDEX IF NOT EXISTS topic_time ON segments(user,topic,finish,stream,source,part);
 CREATE INDEX IF NOT EXISTS by_stream ON segments(user,stream,finish);
+CREATE TABLE IF NOT EXISTS projection_clock (
+    user TEXT PRIMARY KEY, frontier TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replay_ranges (
+    user TEXT, lo TEXT, hi TEXT, PRIMARY KEY (user,hi,lo)
+);
+CREATE TABLE IF NOT EXISTS active_since (
+    user TEXT, stream TEXT, source TEXT, since TEXT,
+    PRIMARY KEY (user,stream,source)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS retired_segments AS
+    SELECT *, CAST('' AS TEXT) AS since, CAST('' AS TEXT) AS until FROM segments WHERE 0;
+CREATE INDEX IF NOT EXISTS retired_time ON retired_segments(user,finish,stream,source,part);
+CREATE INDEX IF NOT EXISTS retired_topic ON retired_segments(user,topic,finish,stream,source,part);
+CREATE INDEX IF NOT EXISTS retired_source ON retired_segments(user,stream,source,part,until);
 CREATE TABLE IF NOT EXISTS watches (
     user TEXT, stream TEXT, source TEXT, target TEXT, lo TEXT, hi TEXT,
     PRIMARY KEY (user,stream,source,target,lo,hi)
@@ -51,6 +67,13 @@ def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, timeout=10)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    # The 0.2 topic index lacked tie-breakers, so SQLite could prefer a full
+    # timeline scan for ordered queries. Its replacement also covers its prefix.
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='segments' AND name='by_topic'"
+    ).fetchone():
+        db.execute("DROP INDEX IF EXISTS by_topic")
+    retrieval.setup(db)
     return db
 
 
@@ -134,11 +157,113 @@ def visible(db: sqlite3.Connection, user: str, cutoff: str) -> Iterable[Event]:
     return (event(row) for row in rows)
 
 
+def is_historical(db: sqlite3.Connection) -> bool:
+    """The live keyword index applies only to the unshadowed current table."""
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_temp_master WHERE type='view' AND name='segments'"
+        ).fetchone()
+        is not None
+    )
+
+
+@contextmanager
+def _view(db: sqlite3.Connection, query: str) -> Iterator[sqlite3.Connection]:
+    db.execute("CREATE TEMP VIEW segments AS " + query)
+    try:
+        yield db
+    finally:
+        db.execute("DROP VIEW temp.segments")
+
+
+@contextmanager
+def snapshot(
+    db: sqlite3.Connection, user: str, streams: dict[str, Stream], cutoff: str
+) -> Iterator[sqlite3.Connection]:
+    """Select projections valid at the cutoff, inside the caller's read transaction."""
+    if not db.execute(
+        "SELECT 1 FROM events WHERE user=? AND observed>? LIMIT 1", (user, cutoff)
+    ).fetchone():
+        yield db
+        return
+    covered = db.execute(
+        """SELECT 1 FROM projection_clock WHERE user=? AND NOT EXISTS (
+           SELECT 1 FROM replay_ranges WHERE user=? AND lo<=? AND hi>?)""",
+        (user, user, cutoff, cutoff),
+    ).fetchone()
+    if not covered:
+        # A legacy store, new rules, or a backdated observation may invalidate a
+        # past interval. Never mix its evidence with the latest derived state.
+        with closing(connect(":memory:")) as scratch:
+            index = Index(scratch, user, streams)
+            for item in visible(db, user, cutoff):
+                index.project(item)
+            with _view(
+                scratch, "SELECT rowid, *, NULL AS since, NULL AS until FROM main.segments"
+            ):
+                yield scratch
+        return
+
+    # SQLite view definitions cannot bind parameters. SQLite quotes both values.
+    # Keep column affinities equal across the UNION so SQLite can merge indexed
+    # results and stop at LIMIT instead of sorting every visible row.
+    owner, t = db.execute("SELECT quote(?),quote(?)", (user, cutoff)).fetchone()
+    with _view(
+        db,
+        f"""
+        SELECT s.rowid AS rowid,s.*,a.since,CAST(NULL AS TEXT) AS until
+        FROM main.segments s JOIN main.active_since a USING(user,stream,source)
+        WHERE s.user={owner} AND a.since<={t} AND s.finish<={t}
+        UNION ALL
+        SELECT CAST(-r.rowid AS INTEGER),r.* FROM main.retired_segments r
+        WHERE r.user={owner} AND r.since<={t} AND r.until>{t} AND r.finish<={t}
+    """,
+    ):
+        yield db
+
+
 class Index:
     def __init__(self, db: sqlite3.Connection, user: str, streams: dict[str, Stream]):
         self.db = db
         self.user = user
         self.streams = streams
+
+    def _reset_clock(self) -> str:
+        # 0.2 stores have current projections but no activation times. Preserve
+        # their live rows without forcing any retired inputs through new code.
+        frontier = (
+            self.db.execute(
+                "SELECT max(observed) FROM events WHERE user=?", (self.user,)
+            ).fetchone()[0]
+            or ""
+        )
+        self.db.execute(
+            "INSERT OR REPLACE INTO projection_clock VALUES (?,?)", (self.user, frontier)
+        )
+        if frontier:
+            self.db.execute(
+                "INSERT OR IGNORE INTO replay_ranges VALUES (?, '', ?)", (self.user, frontier)
+            )
+            self.db.execute(
+                """INSERT INTO active_since SELECT user,stream,source,? FROM segments
+                   WHERE user=? AND part=0""",
+                (frontier, self.user),
+            )
+        return frontier
+
+    def rebuild(self) -> None:
+        """Reset only this user's projections when their processing policy changes."""
+        for table in (
+            "segments",
+            "watches",
+            "active_since",
+            "retired_segments",
+            "replay_ranges",
+        ):
+            self.db.execute(f"DELETE FROM {table} WHERE user=?", (self.user,))
+        for item in visible(self.db, self.user, "9999-12-31T23:59:59.999999+00:00"):
+            self.project(item)
+        self._reset_clock()
 
     def _history(
         self,
@@ -148,6 +273,9 @@ class Index:
         since: datetime,
         count: int,
         topic: str | None,
+        *,
+        request: str | None = None,
+        effort: str = "normal",
     ):
         r = item.ref
         lo, hi = stamp(since), stamp(item.at)
@@ -157,29 +285,38 @@ class Index:
             [(r.user, r.stream, r.source, name, lo, hi) for name in names],
         )
         params = [r.user, lo, hi, lo]
-        query = """SELECT user,stream,source,version,part,at,finish,topic,
-                   substr(text,1,512) AS preview,status,origins,earliest FROM segments
-                   WHERE user=? AND finish>=? AND finish<? AND earliest>=?"""
+        where = "s.user=? AND s.finish>=? AND s.finish<? AND s.earliest>=?"
         if topic is not None:
-            query += " AND topic=?"
+            where += " AND s.topic=?"
             params.append(topic)
         if "*" not in names:
-            query += " AND stream IN (" + ",".join("?" for _ in names) + ")"
+            where += " AND s.stream IN (" + ",".join("?" for _ in names) + ")"
             params.extend(names)
         # A derived hint may itself contain information from other streams.
         if "*" not in policy.read:
-            query += """ AND NOT EXISTS (
-                SELECT 1 FROM json_each(segments.origins)
+            where += """ AND NOT EXISTS (
+                SELECT 1 FROM json_each(s.origins)
                 WHERE value NOT IN (SELECT value FROM json_each(?)))"""
             params.append(json.dumps((policy.name, *policy.read)))
-        query += " ORDER BY finish DESC,stream DESC,source DESC,part DESC LIMIT ?"
-        for row in self.db.execute(query, (*params, count)):
+        rows: Iterable[sqlite3.Row]
+        if request is not None:
+            rows, _ = retrieval.rank(self.db, r.user, request, where, params, count, effort)
+        else:
+            query = (
+                """SELECT s.user,s.stream,s.source,s.version,s.part,s.at,s.finish,s.topic,
+                       substr(s.text,1,512) AS text,s.status,s.origins,s.earliest
+                       FROM segments s WHERE """
+                + where
+            )
+            query += " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT ?"
+            rows = self.db.execute(query, (*params, count))
+        for row in rows:
             hint = Hint(
                 Link(ref(row), row["part"]),
                 instant(row["at"]),
                 instant(row["finish"]),
                 row["topic"],
-                row["preview"],
+                row["text"][:512],
                 row["status"],
             )
             yield hint, set(json.loads(row["origins"])), instant(row["earliest"])
@@ -189,7 +326,14 @@ class Index:
         policy = self.streams.get(r.stream) or Stream(
             r.stream, r.stream if r.stream != "notes" else "text"
         )
-        ctx = Context(item, policy, lambda *args: self._history(item, policy, *args))
+        ctx = Context(
+            item,
+            policy,
+            lambda *args: self._history(item, policy, *args),
+            recall=lambda query, names, since, count, effort: self._history(
+                item, policy, names, since, count, None, request=query, effort=effort
+            ),
+        )
         token = PROCESSING.set(True)
         try:
             output = policy.processor(item, ctx) if policy.processor else ctx.default()
@@ -219,22 +363,24 @@ class Index:
                     f.status,
                     f.locator,
                     json.dumps([asdict(p) for p in f.points]),
-                    json.dumps([asdict(link) for link in ctx._links]),
+                    json.dumps([asdict(link) for link in ctx._citations(f)]),
                     json.dumps(sorted(ctx._origins)),
                     stamp(ctx._earliest),
                     searchable,
                 ),
             )
 
-    def replace(self, changes: Iterable[tuple[Event | None, Event]]) -> None:
-        """Find the transitive set of readers, then replay once in causal order."""
-        dirty: set[tuple[str, str]] = set()
-        queue: deque[tuple[str, str]] = deque()
-        for old, new in changes:
-            dirty.add((new.ref.stream, new.ref.source))
-            for e in (old, new):
-                if e and not e.deleted:
-                    queue.append((e.ref.stream, stamp(e.end)))
+    def _gap(self, lo: str, hi: str) -> None:
+        if lo < hi:
+            self.db.execute(
+                "INSERT OR IGNORE INTO replay_ranges VALUES (?,?,?)", (self.user, lo, hi)
+            )
+
+    def _mark_readers(
+        self, dirty: dict[tuple[str, str], str], stream: str, end: str, seen: str
+    ) -> None:
+        """Changes arrive in observation order. The first visit ends the old validity."""
+        queue = deque([(stream, end)])
         while queue:
             stream, end = queue.popleft()
             readers = self.db.execute(
@@ -248,15 +394,73 @@ class Index:
             for row in readers:
                 reader = row["stream"], row["source"]
                 if reader not in dirty:
-                    dirty.add(reader)
+                    dirty[reader] = seen
                     queue.append((reader[0], row["finish"]))
+
+    def replace(self, changes: Iterable[tuple[Event | None, Event]]) -> None:
+        """Archive displaced projections, then evaluate each reader once per page."""
+        page = sorted(changes, key=lambda pair: pair[1].observed_at)
+        if not page:
+            return
+        row = self.db.execute(
+            "SELECT frontier FROM projection_clock WHERE user=?", (self.user,)
+        ).fetchone()
+        frontier = row[0] if row else self._reset_clock()
+        # A backdated observation can only invalidate stored history between
+        # its own timestamp and the prior frontier. A late event observed now is fine.
+        self._gap(stamp(page[0][1].observed_at), frontier)
+        dirty: dict[tuple[str, str], str] = {}
+        signals = []
+        for old, new in page:
+            observed = max(frontier, stamp(new.observed_at))
+            dirty.setdefault((new.ref.stream, new.ref.source), observed)
+            for end in {e.end for e in (old, new) if e and not e.deleted}:
+                signals.append((end, observed))
+                self._mark_readers(dirty, new.ref.stream, stamp(end), observed)
+
         todo = []
-        for stream, source in dirty:
+        for (stream, source), seen in dirty.items():
             key = (self.user, stream, source)
+            # A derived segment can change without its own source changing.
+            # Archive its whole projection, including links, at that same boundary.
+            self.db.execute(
+                """INSERT INTO retired_segments SELECT s.*,a.since,?
+                   FROM segments s JOIN active_since a USING (user,stream,source)
+                   WHERE s.user=? AND s.stream=? AND s.source=? AND a.since<?""",
+                (seen, *key, seen),
+            )
+            self.db.execute(
+                "DELETE FROM active_since WHERE user=? AND stream=? AND source=?", key
+            )
             self.db.execute("DELETE FROM watches WHERE user=? AND stream=? AND source=?", key)
             self.db.execute("DELETE FROM segments WHERE user=? AND stream=? AND source=?", key)
             current = latest(self.db, *key)
-            if current and not current.deleted:
-                todo.append(current)
-        for item in sorted(todo, key=lambda e: (e.end, e.ref.stream, e.ref.source)):
+            if current:
+                # This reader may also be edited later within the same page.
+                self._gap(seen, stamp(current.observed_at))
+                if not current.deleted:
+                    todo.append((current, seen))
+
+        # A page may combine different observation times. If a later change
+        # precedes a reader in event time, its intermediate result is unknown.
+        # Every dependency chain has strictly decreasing event end times.
+        signals.sort(reverse=True)
+        latest_signal = ""
+        for item, seen in sorted(
+            todo, key=lambda row: (row[0].end, row[0].ref.stream, row[0].ref.source)
+        ):
             self.project(item)
+            while signals and signals[-1][0] < item.end:
+                latest_signal = max(latest_signal, signals.pop()[1])
+            key = self.user, item.ref.stream, item.ref.source
+            if (
+                seen < latest_signal
+                and self.db.execute(
+                    "SELECT 1 FROM watches WHERE user=? AND stream=? AND source=? LIMIT 1", key
+                ).fetchone()
+            ):
+                self._gap(seen, latest_signal)
+            self.db.execute("INSERT INTO active_since VALUES (?,?,?,?)", (*key, seen))
+        self.db.execute(
+            "UPDATE projection_clock SET frontier=? WHERE user=?", (observed, self.user)
+        )

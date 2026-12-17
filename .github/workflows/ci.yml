@@ -23,6 +23,8 @@ jobs:
       - run: python -m pytest -q
       - run: PYTHONPATH=src python tools/film/demo.py
       - run: PYTHONPATH=src python benchmarks/replay.py
+      - run: PYTHONPATH=src python benchmarks/untagged.py
+      - run: PYTHONPATH=src python benchmarks/transfer.py
       - run: python -m build
       - name: Exercise the installed wheel outside the checkout
         run: |

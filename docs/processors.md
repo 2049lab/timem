@@ -7,18 +7,18 @@ from timem import Memory, Stream
 
 studio = Stream("studio", "chat", rules=(("We printed", "action"), ("It broke", "feedback")))
 with Memory(streams=[studio]) as m:
-    m.add(stream="studio", data={"messages": ["We printed a frame.", "It broke."]})
+    m.add(["We printed a frame.", "It broke."], stream="studio")
     assert m.search()[0].points[1].stage == "feedback"
 ```
 
 ## Built-in input shapes
 
-Without an explicit definition the name acts as the kind. The default stream `notes` uses `text`. All inputs accept `text`, `uri`, `topic`, a JSON object in `data` and the event clocks.
+Without an explicit definition the stream name acts as its kind. `m.add("a note")` defaults to `notes` with kind `text`. `m.add(messages=["First turn", "Second turn"])` defaults to `chat`. Inputs can include a `uri`, `topic`, JSON object in `data` and the event clocks.
 
 | Kind | Structured input in `data` | Result |
 | --- | --- | --- |
 | `text` | Supply the top-level text argument | Verbatim text |
-| `chat`, `ai` | `messages` array of strings or turns | One segment per topic with ordered points |
+| `chat`, `ai` | `messages` array of strings or turns | Ordered points grouped by topic or exchange |
 | `audio`, `transcript`, `video` | `chunks` array of turns with optional `seconds` | Points with timecodes |
 | `audio` | `transcript` string | Supplied transcript |
 | `image`, `video` | `caption` string | Supplied caption |
@@ -27,7 +27,36 @@ Without an explicit definition the name acts as the kind. The default stream `no
 | `activity`, `event` | `name` string | Supplied event name |
 | Other or missing interpretation | Retain the URI and original payload | Pending segment |
 
-Each turn has `text` or `content` and optional `speaker` or `role`, `topic` and `stage`. A turn inherits its topic from the event. Stages use explicit annotations first, then case-insensitive prefix rules in declaration order, then [built-in cues](../src/timem/processors.py) and question marks. Unmatched conversation turns are `unknown`. The preview includes the opening and latest point of each stage. Search covers all point texts. Locators beginning with `$.` refer to the original data fields, with `$.text` reserved for the top-level text. Custom locators can use a page, frame or offset convention of your choice.
+### Conversations and attachments
+
+Pass a list of strings or messages to `add`, or pass a single `{"role": "user", "content": "Ready?"}` object. The SDK stores the turns in `event.data["messages"]`. You can pass extra source fields in `data`. To revise a conversation, call `m.update(ref, messages=new_turns)`. This replaces all turns and preserves those extra fields. A custom stream with no configured kind and no top-level text also recognizes message lists.
+
+```python
+from timem import Memory
+
+turns = [
+    {"role": "user", "content": [
+        {"type": "text", "text": "Is this glaze dry?"},
+        {"type": "image_url", "image_url": {"url": "file:tile.jpg"}},
+    ]},
+    {"role": "assistant", "content": "Check the edge first."},
+    {"role": "user", "content": "What time does the studio open?"},
+]
+with Memory() as m:
+    ref = m.add(turns, stream="workshop")
+    first, = m.search("glaze")
+    assert first.points[0].locator == "$.messages[0].content[0].text"
+    assert first.points[1].text == "assistant: Check the edge first."
+    assert m.search("studio")[0].part != first.part
+    attachment = next(s for s in m.search() if s.status == "pending")
+    assert attachment.locator == "$.messages[0].content[1]"
+    assert m.get(ref).data["messages"] == turns
+```
+
+- A turn accepts `text` or `content`, an optional `speaker` or `role`, and optional `topic` and `stage`. Explicit topics group turns across the source. A turn without a topic inherits the event topic. With neither, a `user` or `client` turn starts a new segment. Untagged `assistant` and `tool` replies follow that turn, including its topic if supplied. Plain strings keep their original indices.
+- A content array can mix strings and objects. Text parts with type `text`, `input_text`, `output_text` or no type become searchable points. Each other part gets its own pending segment. Use its locator and source reference to recover the original payload.
+- Stages use explicit annotations first, then case-insensitive prefix rules in declaration order, then [built-in cues](../src/timem/processors.py) and question marks. Unmatched conversation turns are `unknown`. The preview includes the opening and latest point of each stage. Search covers all point texts.
+- Locators beginning with `$.` refer to the original data fields, with `$.text` reserved for the top-level text. Custom locators can use a page, frame or offset convention of your choice. The whole input shares one time interval. Split a conversation into separate events to set different observation times.
 
 For media, top-level text is treated as a supplied description. Pass only the URI and metadata when the contents have not been interpreted. Files stay where you put them. A reference alone cannot preserve the contents of a mutable external file.
 
@@ -75,12 +104,45 @@ Processors run on ingestion, dependent replay, explicit rebuild and some histori
 | `ctx.history("bench", limit=1)` | Latest eligible bench segment |
 | `ctx.history(("crew", "bench"), topic=event.topic)` | Both streams, filtered by exact topic if supplied |
 | `ctx.history("*", within=timedelta(minutes=5))` | All permitted streams in a narrower window |
+| `ctx.recall("glaze", streams="notes", effort="low")` | Ranked matches from earlier notes |
 
 Set `Stream(read=("crew", "bench"))` to permit those streams plus the stream itself. The default allows only itself. `read=("*",)` explicitly permits every stream for that user. A disallowed named stream raises `PermissionError`. All calls share at most eight lookups and a total of `Stream.limit` returned hints (default 8, maximum 64). Set the limit to zero to disable history. The lookback defaults to one day.
 
-Hints are frozen and newest first. They carry a segment link, time bounds, topic, status and the first 512 characters of the segment text. They contain no original payload. Filter by status before relying on a hint. Only segments ending **before** this input starts are eligible. The earliest contributing event must begin inside the requested window. A reader must have access to every stream queried by an upstream processor, even if a query returned no matches. A prior all-stream query with unrestricted access therefore requires unrestricted access downstream.
+Both methods return frozen hints. `history` orders them newest first. `recall` uses local cue ranking. Its `effort` setting controls expansion from direct matches to related evidence. Use `low` for direct matches, `normal` for one hop or `high` for two. Both methods share the same read policy, time window, call count and hint budget.
+
+Hints carry a segment link, time bounds, topic, status and the first 512 characters of the segment text. They contain no original payload. Filter by status before relying on a hint. Only segments ending **before** this input starts are eligible. The earliest contributing event must begin inside the requested window. A reader must have access to every stream queried by an upstream processor, even if a query returned no matches. A prior all-stream query with unrestricted access therefore requires unrestricted access downstream.
 
 Call history only when needed. In [the project example](../examples/story.py) a requirement found in chat triggers a second lookup for a test. In [the IMU example](../examples/imu.py) signal statistics decide whether a travel lookup is useful. A context expires when its processor returns.
+
+### Cite only the evidence a finding uses
+
+```python
+from datetime import datetime, timedelta, timezone
+from timem import Finding, Memory, Stream
+
+def inspect(event, ctx):
+    matches = ctx.recall("glaze", streams="notes", limit=3)
+    for hit in matches:
+        if hit.status == "ready" and "still wet" in hit.text:
+            return Finding("Wait before packing.", citations=(hit.link,))
+    return Finding("Check the tile.", citations=())
+
+review = Stream("review", processor=inspect, read=("notes",))
+t = datetime(2025, 1, 1, tzinfo=timezone.utc)
+with Memory(streams=[review]) as m:
+    wet = m.add("Blue glaze still wet.", at=t)
+    m.add("Glaze recipe filed.", at=t + timedelta(minutes=1))
+    m.add("Pack the tile?", stream="review", at=t + timedelta(minutes=2))
+    decision = m.search(stream="review")[0]
+    assert decision.text == "Wait before packing."
+    assert [s.ref for s in m.trace(decision)[1:]] == [wet]
+    m.update(wet, text="Blue glaze is dry.")
+    revised = m.search(stream="review")[0]
+    assert revised.text == "Check the tile."
+    assert revised.basis == ()
+```
+
+Omit `citations` to link all hints read during that invocation. Supply a tuple of their `.link` values to select supporting evidence, or `()` for none. A link the processor never read raises `ValueError` and rolls back the write. Each finding retains its own direct source. The full set of reads still governs permissions, lookback and recomputation even if a finding cites only one hint.
 
 ## Change a policy
 

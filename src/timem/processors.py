@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Iterator
 from statistics import fmean
+from typing import Any
 
 from .model import Event, Finding, Point, Stream, label
 
@@ -38,47 +40,99 @@ def _stage(text: str, first: bool, stream: Stream) -> str:
     return "unknown"
 
 
+def messages(value: object) -> list[dict[str, Any] | str]:
+    """Normalize a single message or a list of turns without flattening content parts."""
+    if isinstance(value, dict) and ("content" in value or "text" in value):
+        value = [value]
+    if not isinstance(value, list) or not value:
+        raise ValueError("expected a message or a nonempty message list")
+    if any(not isinstance(turn, (str, dict)) for turn in value):
+        raise TypeError("messages must be strings or objects")
+    return list(value)
+
+
+def _fragments(item: dict[str, Any] | str, path: str) -> Iterator[tuple[object, str, str]]:
+    """Yield text, source locator and a safe display label for unrecognized parts."""
+    if isinstance(item, str):
+        yield item, path, path
+        return
+    content = item.get("content")
+    if not isinstance(content, list) or not content:
+        field = "text" if "text" in item else "content"
+        text = item.get(field)
+        if isinstance(text, str) and text.strip():
+            path += f".{field}"
+        yield text, path, item.get("uri") or path
+        return
+
+    if isinstance(item.get("text"), str) and item["text"].strip():
+        yield item["text"], path + ".text", path
+    for j, part in enumerate(content):
+        location = f"{path}.content[{j}]"
+        if isinstance(part, str):
+            yield part, location, location
+            continue
+        if isinstance(part, dict):
+            kind = part.get("type")
+            text = part.get("text")
+            if (
+                kind in (None, "text", "input_text", "output_text")
+                and isinstance(text, str)
+                and text.strip()
+            ):
+                yield text, location + ".text", location
+                continue
+            if isinstance(kind, str) and kind.strip():
+                yield None, location, kind
+                continue
+        yield None, location, location
+
+
 def _parts(event: Event, stream: Stream, key: str) -> list[Finding]:
-    groups: dict[str | None, list[Point]] = defaultdict(list)
+    groups: dict[tuple[str | None, int], list[Point]] = defaultdict(list)
     missing = []
-    text: object
+    exchange = 0
+    exchange_topic = None
     items = event.data[key]
     if not isinstance(items, list):
         raise ValueError(f"{key} must be an array")
     for i, item in enumerate(items):
         path = f"$.{key}[{i}]"
-        if isinstance(item, str):
-            text, item = item, {}
-        elif isinstance(item, dict):
-            field = "text" if "text" in item else "content"
-            text = item.get(field)
-            if isinstance(text, str) and text.strip():
-                path += f".{field}"
-        else:
+        if not isinstance(item, (str, dict)):
             raise ValueError(f"expected a string or object at {path}")
-        topic = item.get("topic") or event.topic
-        if not isinstance(text, str) or not text.strip():
-            missing.append(Finding(item.get("uri") or path, topic, path, status="pending"))
-            continue
-        text = text.strip()
-        points = groups[topic]
-        if key == "sections":
-            default = "section"
-        else:
-            default = _stage(text, not points, stream)
-        who = item.get("speaker") or item.get("role")
-        if "seconds" in item:
-            path += f" @ {item['seconds']}s"
-        points.append(
-            Point(item.get("stage") or default, f"{who}: {text}" if who else text, path)
-        )
+        turn = item if isinstance(item, dict) else {}
+        topic = turn.get("topic") or event.topic
+        if key == "messages":
+            if turn.get("role") in ("user", "client"):
+                exchange, exchange_topic = i, topic
+            elif topic is None and turn.get("role") in ("assistant", "tool"):
+                topic = exchange_topic
+        who = turn.get("speaker") or turn.get("role")
+        for text, locator, fallback in _fragments(item, path):
+            if not isinstance(text, str) or not text.strip():
+                missing.append(Finding(fallback, topic, locator, status="pending"))
+                continue
+            text = text.strip()
+            points = groups[topic, 0 if topic else exchange]
+            default = "section" if key == "sections" else _stage(text, not points, stream)
+            if "seconds" in turn:
+                locator += f" @ {turn['seconds']}s"
+            points.append(
+                Point(turn.get("stage") or default, f"{who}: {text}" if who else text, locator)
+            )
 
     result = []
-    for topic, points in groups.items():
+    for (topic, _), points in groups.items():
         # Keep the opening and the latest signal of each kind in the preview.
         selected = {point.stage: i for i, point in enumerate(points)}
         preview = " · ".join(
-            f"{points[i].stage}: {points[i].text[:100]}"
+            (
+                ""
+                if points[i].stage == "unknown"
+                or points[i].text.startswith(("user: ", "assistant: ", "tool: "))
+                else f"{points[i].stage}: "
+            )
+            + points[i].text[:100]
             for i in sorted({0, *selected.values()})
         )
         result.append(Finding(preview, topic, f"$.{key}", tuple(points)))
@@ -102,6 +156,13 @@ def process(event: Event, stream: Stream) -> list[Finding]:
         "video": "chunks",
         "document": "sections",
     }.get(kind)
+    if (
+        key is None
+        and isinstance(data.get("messages"), list)
+        and not event.text.strip()
+        and kind not in ("image", "sensor", "activity", "event")
+    ):
+        key = "messages"
     if key and key in data:
         parts = _parts(event, stream, key)
         if parts:

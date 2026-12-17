@@ -103,13 +103,14 @@ class Point:
 
 @dataclass(frozen=True)
 class Finding:
-    """One processor output. An omitted topic inherits the event's topic."""
+    """One output. Inherits the event topic and cites all reads by default."""
 
     text: str
     topic: str | None = None
     locator: str = "$"
     points: tuple[Point, ...] = ()
     status: str = "ready"
+    citations: tuple[Link, ...] | None = None
 
 
 Processor = Callable[[Event, "Context"], Union[Finding, Iterable[Finding]]]
@@ -207,10 +208,15 @@ class Story:
     topic: str
     episodes: tuple[Episode, ...]
     truncated: bool
+    overview: str = ""
 
-    @property
-    def overview(self) -> str:
-        return "\n".join(f"{ep.at.isoformat()}  {ep.summary}" for ep in self.episodes)
+    def __post_init__(self) -> None:
+        if self.episodes and not self.overview:
+            object.__setattr__(
+                self,
+                "overview",
+                "\n".join(f"{ep.at.isoformat()}  {ep.summary}" for ep in self.episodes),
+            )
 
     @property
     def sources(self) -> tuple[Ref, ...]:
@@ -223,7 +229,7 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, (Ref, Change, Event, Point, Link, Hint, Segment, Episode, Story)):
         result = {f.name: getattr(value, f.name) for f in fields(value)}
         if isinstance(value, Story):
-            result.update(overview=value.overview, sources=value.sources)
+            result["sources"] = value.sources
         if isinstance(value, Episode):
             result["summary"] = value.summary
         return result
