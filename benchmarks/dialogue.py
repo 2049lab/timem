@@ -101,7 +101,7 @@ def score(gold, predicted):
     }
 
 
-def evaluate(memory, rows, edges):
+def evaluate(memory, rows, edges, prefixes=PREFIXES):
     results = {}
     lookup = {}
     speakers = defaultdict(set)
@@ -123,7 +123,7 @@ def evaluate(memory, rows, edges):
             windows.append(set())
         windows[-1].add(row.line)
         previous = minute
-        if n not in PREFIXES:
+        if n not in prefixes:
             continue
 
         gold = components(set(lookup.values()), edges)
@@ -141,21 +141,34 @@ def evaluate(memory, rows, edges):
             "episodes": score(gold, episodes),
             "memories": score(gold, stories),
         }
-        if n == PREFIXES[-1]:
+        if n == prefixes[-1]:
             break
-    if tuple(results) != PREFIXES:
+    if tuple(results) != prefixes:
         raise ValueError("incomplete IRC sample")
     return results
 
 
-def run(directory, model=None):
+def remaining_turns(rows, edges, skip):
+    """Start a fresh journal and drop links across the evaluation boundary."""
+    remaining = list(rows)[skip:]
+    if not remaining:
+        raise ValueError("empty IRC sample")
+    first = remaining[0].line
+    return remaining, [(a, b) for a, b in edges if min(a, b) >= first]
+
+
+def run(directory, model=None, *, remaining=False):
     directory = Path(directory)
     rows = turns(read(directory, "ascii"))
     edges = [tuple(map(int, line.split()[:2])) for line in read(directory, "annotation")]
+    prefixes, expected = PREFIXES, [240, 884, 1186]
+    if remaining:
+        rows, edges = remaining_turns(rows, edges, PREFIXES[-1])
+        prefixes, expected = (271,), [2568]
     options = {} if model is None else {"model": model}
     with Memory(**options) as memory:
-        results = evaluate(memory, rows, edges)
-    if [r["gold_pairs"] for r in results.values()] != [240, 884, 1186]:
+        results = evaluate(memory, rows, edges, prefixes)
+    if [r["gold_pairs"] for r in results.values()] != expected:
         raise ValueError("unexpected pair counts")
     return results
 
@@ -164,13 +177,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--mlx", type=Path, help="path to a local MLX model")
+    parser.add_argument(
+        "--remaining", action="store_true", help="use the disjoint final 271 messages"
+    )
     args = parser.parse_args()
     model = None
     if args.mlx:
         from timem import Model
 
         model = Model.mlx(args.mlx)
-    print(json.dumps(run(args.directory, model), indent=2))
+    print(json.dumps(run(args.directory, model, remaining=args.remaining), indent=2))
 
 
 if __name__ == "__main__":

@@ -183,10 +183,11 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 | --- | ---: | ---: | ---: |
 | Bilingual journal · episodes | 68.22% | 54.22% | **72.88%** |
 | Same journal · cross-day memories | 62.18% | 52.90% | **68.87%** |
-| IRC · interleaved conversations | 25.64% | 22.95% | **26.90%** |
+| IRC · first 120 messages | 25.64% | 22.95% | **26.90%** |
+| [IRC · remaining 271 messages](https://github.com/2049lab/timem/blob/main/docs/dialogue.md#after-freezing-the-sdk) | **23.29%** | 22.83% | 21.55% |
 | COCO · photo and next-day note | 34.98% | 34.91% | **35.54%** |
 
-These are development runs with small samples. The 4B model recovered 71 more cross-day journal pairs and added 63 false matches. A simple time gap beat all three methods on IRC (52.61%). Start with captions and transcripts alone if a wrong link is costly. [Full comparison, failures and reproduction](https://github.com/2049lab/timem/blob/main/docs/model-evaluation.md)
+These are development runs with small samples. The 4B model recovered 71 more cross-day journal pairs and added 63 false matches. A one-minute gap scored 52.61% on the first 120 IRC messages. With the SDK frozen, 4B fell below rules on the remaining 271 messages. Start with captions and transcripts alone if a wrong link is costly. [Full comparison, failures and reproduction](https://github.com/2049lab/timem/blob/main/docs/model-evaluation.md)
 
 ### Earlier results with local rules
 

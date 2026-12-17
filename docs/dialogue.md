@@ -2,6 +2,8 @@
 
 Several discussions can share a chat room and a clock. Can a memory keep each discussion together as messages arrive? This [online grouping check](../benchmarks/dialogue.py) measures which turns end up in the same episode or memory. It runs without a question or a retrieval step.
 
+See the [follow-up on the remaining 271 messages](https://github.com/2049lab/timem/blob/main/docs/dialogue.md#after-freezing-the-sdk) for a disjoint check after the SDK was frozen.
+
 ## Sample and protocol
 
 We fixed the first 120 ordinary chat messages from the annotated portion of the earliest Ubuntu test file in the [IRC Disentanglement corpus](https://jkk.name/irc-disentanglement/data/). The excerpt spans 42 minutes and 19 speakers. It covers zero-based lines 1000 through 1157, excluding 38 system notices. The preceding 1,000 lines supply no input text.
@@ -88,4 +90,35 @@ python -m pip install 'mlx-vlm==0.8.5'
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 PYTHONPATH=src python benchmarks/dialogue.py build/v060/dialogue --mlx build/v060/Qwen3-VL-2B-Instruct-4bit
 PYTHONPATH=src python benchmarks/dialogue.py build/v060/dialogue --mlx build/v060/Qwen3-VL-4B-Instruct-4bit
+```
+
+## After freezing the SDK
+
+We kept the released 0.6.0 SDK, models, prompts and checks fixed. We evaluated the remaining **271** authored messages in the same log, starting with an empty journal for each run. These are different turns in the same room on the same day. The same people and conversations can recur. This check cannot establish performance on other rooms or corpora.
+
+We kept the original alias pass for a consistent vocabulary, then skipped the first 120 authored messages. The model and memory received only the remaining messages. For this comparison we also dropped annotation edges with either endpoint before the first remaining turn. This prevents previous messages from bridging two reference groups but may split conversations that started earlier. The new slice has 33 reference groups and 2,568 pairs. We score it separately.
+
+| Method | Groups | Correct pairs | Extra pairs | Precision | Recall | Pair F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One-minute gap | 4 | 1717 | 12209 | 12.33% | 66.86% | 20.82% |
+| Same speaker | 31 | 1125 | 2692 | 29.47% | 43.81% | 35.24% |
+| Rules · episodes | 88 | 515 | 1340 | 27.76% | 20.05% | 23.29% |
+| 2B · episodes | 104 | 550 | 1700 | 24.44% | 21.42% | 22.83% |
+| 4B · episodes | 97 | 602 | 2417 | 19.94% | 23.44% | 21.55% |
+| Rules · memories | 82 | 577 | 2559 | 18.40% | 22.47% | 20.23% |
+| 2B · memories | 98 | 764 | 4116 | 15.66% | 29.75% | 20.52% |
+| 4B · memories | 91 | 821 | 6397 | 11.37% | 31.97% | 16.78% |
+
+**The small 4B gain on the first 120 messages did not carry over.** On the remaining 271 it recovered 87 more episode pairs and added 1,077 false pairs. Memory grouping was more sensitive to false matches, with 6,397 extra pairs under 4B versus 2,559 under rules. Each model made 271 generations. Elapsed time including model initialization was 92 seconds for 2B and 209 seconds for 4B. Rules took about 0.1 seconds on this machine. No repeated timing trials were performed.
+
+Use the current repository runner with the 0.6.0 wheel. The follow-up option was added after packaging. Prepare the same two files and local weights as above.
+
+```sh
+python -m pip install 'timem-core[mlx]==0.6.0' 'mlx-vlm==0.8.5'
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+python -I benchmarks/dialogue.py build/v060/dialogue --remaining
+for size in 2B 4B; do
+    python -I benchmarks/dialogue.py build/v060/dialogue --remaining \
+        --mlx "build/v060/Qwen3-VL-${size}-Instruct-4bit"
+done
 ```

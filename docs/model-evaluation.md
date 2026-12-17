@@ -28,9 +28,10 @@ Two public-data checks expose different failure modes. We measure pair F1 with t
 | Task | Rules | 2B + checks | 4B + checks |
 | --- | ---: | ---: | ---: |
 | [Interleaved IRC](dialogue.md) · episodes, 120 messages | 25.64% | 22.95% | 26.90% |
+| [IRC · remaining 271 messages](https://github.com/2049lab/timem/blob/main/docs/dialogue.md#after-freezing-the-sdk) | 23.29% | 22.83% | 21.55% |
 | [Next-day photo memories](revisit.md) · 48 photos and 48 notes | 34.98% | 34.91% | 35.54% |
 
-In the IRC room, a one-minute gap baseline scored **52.61%**. The 4B model still split 16 conversations into 65 memories. In the photo task we scheduled real COCO photos and separate human descriptions on different days. All three runs used identical 2B captions. The larger model recovered four more true pairs and added 15 false ones. Only 10 of the 48 photos ended up paired with the correct note and no other cross-day match.
+On the first 120 IRC messages, a one-minute gap baseline scored **52.61%**. The 4B model still split 16 conversations into 65 memories. The remaining messages were evaluated after freezing 0.6.0. On those, 4B recovered 87 additional episode pairs but added 1,077 incorrect ones. In the photo task we scheduled real COCO photos and separate human descriptions on different days. All three runs used identical 2B captions. The larger model recovered four more true pairs and added 15 false ones. Only 10 of the 48 photos ended up paired with the correct note and no other cross-day match.
 
 ## What happens to retrieval?
 
