@@ -10,11 +10,12 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Iterator, Mapping
 from uuid import uuid4
 
 from . import storage
 from .model import (
+    Change,
     Conflict,
     Episode,
     Event,
@@ -156,7 +157,8 @@ class Memory:
             self._db.rollback()
             raise
 
-    def _store(self, previous: Event | None, item: Event) -> Ref:
+    @staticmethod
+    def _validate(item: Event) -> None:
         if item.end < item.at:
             raise ValueError("end precedes start")
         if item.topic is not None:
@@ -170,8 +172,11 @@ class Memory:
             or json.loads(json.dumps(item.data, allow_nan=False)) != item.data
         ):
             raise TypeError("data must be a JSON object with string keys")
+
+    def _store(self, previous: Event | None, item: Event) -> Ref:
+        self._validate(item)
         storage.append(self._db, item)
-        self._index.replace(previous, item)
+        self._index.replace([(previous, item)])
         return item.ref
 
     def add(
@@ -210,6 +215,88 @@ class Memory:
                     return old.ref
                 raise Conflict("source already exists. Use update with its current ref")
             return self._store(None, item)
+
+    def ingest(self, changes: Iterable[Change | Mapping[str, Any]]) -> list[Ref]:
+        """Atomically import a page of full snapshots. Each retry returns its original ref."""
+        page = [row if isinstance(row, Change) else Change(**row) for row in changes]
+        with self._transaction(write=True):
+            now = _now()
+            pending: list[tuple[Event | None, Event]] = []
+            refs = []
+            touched: set[tuple[str, str]] = set()
+            for row in page:
+                key = row.stream, row.source
+                # Validate each revision, even if a later row supersedes it in this page.
+                if key in touched:
+                    self._index.replace(pending)
+                    pending.clear()
+                    touched.clear()
+                refs.append(self._import_change(row, now, pending))
+                touched.add(key)
+            self._index.replace(pending)
+            return refs
+
+    def _import_change(
+        self, row: Change, now: datetime, pending: list[tuple[Event | None, Event]]
+    ) -> Ref:
+        key = self._user, row.stream, row.source
+        last = self._db.execute(
+            """SELECT revision,version FROM receipts WHERE user=? AND stream=? AND source=?
+               ORDER BY revision DESC LIMIT 1""",
+            key,
+        ).fetchone()
+        old: Event | None
+        retry = last is not None and row.revision <= last["revision"]
+        if retry:
+            saved = self._db.execute(
+                """SELECT e.* FROM events e JOIN receipts r USING (user,stream,source,version)
+                   WHERE r.user=? AND r.stream=? AND r.source=? AND r.revision=?""",
+                (*key, row.revision),
+            ).fetchone()
+            if not saved:
+                raise Conflict("unseen revision precedes a newer imported revision")
+            old = storage.event(saved)
+        else:
+            old = storage.latest(self._db, *key)
+            if old and (last is None or last["version"] != old.ref.version):
+                raise Conflict("source has local edits outside this feed")
+
+        seen = instant(row.observed_at) if row.observed_at is not None else now
+        if row.deleted:
+            start, finish = (old.at, old.end) if old else (seen, seen)
+        else:
+            assert row.at is not None
+            start = instant(row.at)
+            finish = instant(row.end) if row.end is not None else start
+        item = Event(
+            Ref(*key, old.ref.version + 1 if old else 1),
+            start,
+            finish,
+            seen,
+            row.text,
+            row.topic,
+            row.uri,
+            {} if row.data is None else row.data,
+            row.deleted,
+        )
+        self._validate(item)
+        if old and _same(replace(item, ref=old.ref, observed_at=old.observed_at), old):
+            ref = old.ref
+        elif retry:
+            raise Conflict("an imported revision cannot change its content")
+        else:
+            if old and old.deleted:
+                raise Conflict("deleted sources cannot be reused")
+            if old and seen < old.observed_at:
+                raise ValueError("revision predates the previous observation")
+            storage.append(self._db, item)
+            pending.append((old, item))
+            ref = item.ref
+        if not retry:
+            self._db.execute(
+                "INSERT INTO receipts VALUES (?,?,?,?,?)", (*key, row.revision, ref.version)
+            )
+        return ref
 
     def _check_user(self, ref: Ref) -> None:
         if ref.user != self._user:

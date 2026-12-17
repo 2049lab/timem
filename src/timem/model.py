@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Union
 
@@ -42,6 +43,40 @@ class Ref:
     stream: str
     source: str
     version: int
+
+
+@dataclass(frozen=True)
+class Change:
+    """A full source snapshot or tombstone from an ordered external feed."""
+
+    stream: str
+    source: str
+    revision: int
+    at: Time | None = None
+    end: Time | None = None
+    observed_at: Time | None = None
+    text: str = ""
+    topic: str | None = None
+    uri: str | None = None
+    data: dict[str, Any] | None = None
+    deleted: bool = False
+
+    def __post_init__(self) -> None:
+        label(self.stream)
+        label(self.source)
+        if type(self.revision) is not int or not 0 <= self.revision < 2**63:
+            raise ValueError("revision must be a nonnegative signed 64-bit integer")
+        if type(self.deleted) is not bool:
+            raise TypeError("deleted must be a boolean")
+        if self.deleted:
+            if self.text != "" or any(
+                v is not None for v in (self.at, self.end, self.topic, self.uri, self.data)
+            ):
+                raise ValueError(
+                    "deletions only accept stream, source, revision and observed_at"
+                )
+        elif self.at is None:
+            raise ValueError("an imported event needs an explicit at timestamp")
 
 
 @dataclass(frozen=True)
@@ -180,3 +215,23 @@ class Story:
     @property
     def sources(self) -> tuple[Ref, ...]:
         return tuple(dict.fromkeys(s.ref for ep in self.episodes for s in ep.segments))
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return stamp(value)
+    if isinstance(value, (Ref, Change, Event, Point, Link, Hint, Segment, Episode, Story)):
+        result = {f.name: getattr(value, f.name) for f in fields(value)}
+        if isinstance(value, Story):
+            result.update(overview=value.overview, sources=value.sources)
+        if isinstance(value, Episode):
+            result["summary"] = value.summary
+        return result
+    raise TypeError(f"cannot encode {type(value).__name__}")
+
+
+def to_json(value: Any) -> str:
+    """Encode SDK results, including nested evidence and UTC timestamps, for a host app."""
+    return json.dumps(
+        value, default=_json_value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    )

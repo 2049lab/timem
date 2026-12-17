@@ -1,0 +1,76 @@
+name: release
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Test and build the tagged version
+        run: |
+          python -m pip install build pytest twine
+          python -m pytest -q
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Install the wheel in a clean environment and exercise the SDK
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          py="$RUNNER_TEMP/smoke/bin/python"
+          "$py" -m pip install --no-index dist/*.whl
+          "$py" -I - <<'PYTHON'
+          import os, tomllib
+          from importlib.metadata import version
+          from pathlib import Path
+
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          assert version(project["name"]) == project["version"]
+          assert os.environ["GITHUB_REF_NAME"] == "v" + project["version"]
+          PYTHON
+          cd "$RUNNER_TEMP"
+          for example in "$GITHUB_WORKSPACE"/examples/*.py; do
+            "$py" -I "$example"
+          done
+      - name: Bundle the explainer separately and checksum all three files
+        run: |
+          cp docs/media/timem.mp4 dist/
+          cd dist
+          sha256sum *.whl *.tar.gz timem.mp4 > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Create GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          wheels=(*.whl)
+          test "${#wheels[@]}" -eq 1
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/${wheels[0]}"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "TiMem $GITHUB_REF_NAME" \
+            --notes "Install in a fresh Python environment with \`python -m pip install $url\`." \
+            "${wheels[0]}" *.tar.gz timem.mp4 SHA256SUMS

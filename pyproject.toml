@@ -3,8 +3,8 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "timem"
-version = "0.1.0"
+name = "timem-core"
+version = "0.2.0"
 description = "Local temporal memory with bounded cross-stream reasoning and traceable evidence"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,9 +19,13 @@ classifiers = [
 
 [project.urls]
 Source = "https://github.com/2049lab/timem"
+Documentation = "https://github.com/2049lab/timem#readme"
+Issues = "https://github.com/2049lab/timem/issues"
+Releases = "https://github.com/2049lab/timem/releases"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["timem", "timem.*"]
 
 [tool.setuptools.package-data]
 timem = ["py.typed"]

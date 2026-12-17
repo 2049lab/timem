@@ -1,17 +1,18 @@
-# timem 中文上手
+# TiMem 中文上手
 
 把一次对话、一段录音、一组传感器采样记在各自的时间线上。需要回忆一件事时，先读阶段概览，再点到当时的对话、照片和修订记录。
+
+[40 秒原理视频](https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4) · [基准与复现](benchmarks.md) · [应用接入](integrations.md)
 
 ## 安装与读写
 
 需要 Python 3.9 及以上版本，SQLite 需支持 JSON 函数。没有第三方运行时依赖，示例离线运行。
 
 ```sh
-git clone https://github.com/2049lab/timem.git
-cd timem
-python -m pip install .
-python examples/story.py
+python -m pip install https://github.com/2049lab/timem/releases/download/v0.2.0/timem_core-0.2.0-py3-none-any.whl
 ```
+
+发行包名为 `timem-core`，在代码中用 `import timem`。建议在新虚拟环境中使用上面的安装命令。[PyPI 上的 timem](https://pypi.org/project/timem/) 是另一个项目，同一环境混装会有冲突。
 
 ```python
 from timem import Memory
@@ -93,10 +94,34 @@ with Memory(streams=streams) as m:
 - `ctx.history()` 看本流，传流名或元组可看指定流，传 `"*"` 看允许的全部流。只读当前用户、严格早于本次输入开始的片段。一次处理共享读取额度。
 - `timeline` 默认把同话题、间隔两小时以内的片段放在一起。`recall` 按精确话题串起多个阶段。先用 `search` 查字面内容，再看话题和证据。没有内置语义检索或大模型。
 
+## 接入已有应用
+
+让连接器为每份原件分配稳定的 `source` 和单调递增的 `revision`。整页导入成功后再推进上游游标。用 `to_json` 将概览、证据和定位信息交给界面，用户展开时再按引用取原件。
+
+```python
+import json
+from timem import Change, Memory, to_json
+
+with Memory(user="reader") as m:
+    page = [Change("notes", "n4", revision=7, at="2024-04-03T12:00:00Z",
+                   text="换了宽底灯罩", topic="灯会")]
+    refs = m.ingest(page)
+    assert m.ingest(page) == refs
+    story = json.loads(to_json(m.recall("灯会")))
+    print(story["overview"])
+```
+
 ## 继续试
+
+```sh
+git clone https://github.com/2049lab/timem.git
+cd timem
+python examples/story.py
+```
 
 | 示例 | 可以观察什么 |
 | --- | --- |
+| [连接器](../examples/connector.py) | 整页导入、重试旧页、删除与证据序列化 |
 | [跨流项目](../examples/story.py) | 从聊天、AI 会话和图纸还原背景，检查迟到报告和纠错怎样影响复核 |
 | [IMU](../examples/imu.py) | 自定义三轴加速度处理器，用乘车记录修正对周期运动的判断 |
 | [跨夜日志](../examples/sleep.py) | 用本流历史配对晚到的入睡记录和次日醒来记录 |

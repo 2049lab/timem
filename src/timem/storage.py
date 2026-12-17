@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS events (
     PRIMARY KEY (user,stream,source,version)
 );
 CREATE INDEX IF NOT EXISTS known ON events(user,observed);
+CREATE TABLE IF NOT EXISTS receipts (
+    user TEXT, stream TEXT, source TEXT, revision INTEGER, version INTEGER,
+    PRIMARY KEY (user,stream,source,revision)
+);
 CREATE TABLE IF NOT EXISTS segments (
     user TEXT, stream TEXT, source TEXT, version INTEGER, part INTEGER,
     at TEXT, finish TEXT, topic TEXT, text TEXT, status TEXT, locator TEXT, points TEXT,
@@ -222,10 +226,15 @@ class Index:
                 ),
             )
 
-    def replace(self, old: Event | None, new: Event) -> None:
+    def replace(self, changes: Iterable[tuple[Event | None, Event]]) -> None:
         """Find the transitive set of readers, then replay once in causal order."""
-        dirty = {(new.ref.stream, new.ref.source)}
-        queue = deque((e.ref.stream, stamp(e.end)) for e in (old, new) if e and not e.deleted)
+        dirty: set[tuple[str, str]] = set()
+        queue: deque[tuple[str, str]] = deque()
+        for old, new in changes:
+            dirty.add((new.ref.stream, new.ref.source))
+            for e in (old, new):
+                if e and not e.deleted:
+                    queue.append((e.ref.stream, stamp(e.end)))
         while queue:
             stream, end = queue.popleft()
             readers = self.db.execute(

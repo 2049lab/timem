@@ -1,128 +1,172 @@
-# timem
+<p align="center">
+  <img src="https://raw.githubusercontent.com/2049lab/timem/main/docs/media/header.png" alt="TiMem — Temporal memory for Python" width="100%">
+</p>
 
-Temporal memory for Python. Keep a history of what happened, what you knew at the time, and which evidence changed your mind.
+<p align="center">
+  <a href="https://github.com/2049lab/timem/actions/workflows/ci.yml"><img src="https://github.com/2049lab/timem/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/2049lab/timem/releases"><img src="https://img.shields.io/github/v/release/2049lab/timem?color=4568a8" alt="Latest GitHub release"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-476b92" alt="Python 3.9 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-32766e" alt="MIT license"></a>
+</p>
 
-[中文上手](docs/zh.md) · [Architecture](docs/architecture.md) · [Writing a processor](docs/processors.md) · [Examples](examples)
+<p align="center">
+  <a href="docs/zh.md">中文上手</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4">Watch in 40s</a> &nbsp;·&nbsp;
+  <a href="examples">Examples</a> &nbsp;·&nbsp;
+  <a href="docs/benchmarks.md">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="docs/integrations.md">App integration</a> &nbsp;·&nbsp;
+  <a href="docs/architecture.md">Architecture</a>
+</p>
 
-```python
-from timem import Memory
+**What happened at noon? What did you know at noon?** A late report can give those questions different answers.
 
-m = Memory()                         # or Memory("journal.db", user="reader")
-ref = m.add("Built a paper lantern.", topic="walk", source="draft")
-print(m.search("lantern")[0].text)
-print(m.recall("walk").overview)
-print(m.timeline()[0].segments[0].ref)
-m.close()
-```
+TiMem is a local Python SDK for keeping both histories. Bring chat, photos, recordings and sensor readings into one timeline. Follow a decision back to the exact turn, file or revision that informed it. Runs on SQLite with **zero runtime dependencies**.
 
-Python 3.9+ with SQLite and its JSON functions. No runtime dependencies, API keys or services. Install from this repository.
+## Try it
+
+Install the `timem-core` wheel from [GitHub Releases](https://github.com/2049lab/timem/releases/tag/v0.2.0) in a fresh Python environment.
 
 ```sh
-python -m pip install git+https://github.com/2049lab/timem.git
+python -m pip install https://github.com/2049lab/timem/releases/download/v0.2.0/timem_core-0.2.0-py3-none-any.whl
 ```
-
-## One story, several streams
-
-A design chat, a sketch and a bench test can all belong to one project. Two messages in the same chat can be about different things. Give related inputs the same `topic`, or have a processor assign it.
 
 ```python
 from timem import Memory
 
 with Memory() as m:
-    m.add(stream="chat", topic="walk", data={"messages": [
-        {"text": "Can we keep the path lit in a breeze?"},
-        {"text": "Built a tall lantern."},
-        {"text": "Feedback: it fell over."},
-        {"text": "Instead use a wide base."},
-        {"text": "Bring tea.", "topic": "picnic"},
-        {"text": "Who can test it?"},
-    ]})
-    m.add(stream="image", uri="file:prototype.jpg", topic="walk")
-    story = m.recall("walk")
-    for episode in story.episodes:
-        for segment in episode.segments:
-            print(segment.status, segment.text)
-            for point in segment.points:
-                print(point.stage, point.locator, point.text)
-            original = m.get(segment.ref)
+    m.add("Wind test passed", topic="walk",
+          at="2024-04-03T11:30:00Z", observed_at="2024-04-03T14:00:00Z")
+
+    assert m.search("wind", as_of="2024-04-03T13:00:00Z") == []
+    print(m.recall("walk").overview)
+    # 2024-04-03T11:30:00+00:00  Wind test passed
 ```
 
-The chat yields a trigger, action, feedback, turn and open question with turn indices. Tea stays in `picnic`. The image stays `pending` until you provide a caption or a recognizer. The built-ins use structure and literal cues. They never open the URI.
+Use `Memory("journal.db", user="reader")` to persist a journal. Python 3.9+ and SQLite with JSON functions are required. The [PyPI package named timem](https://pypi.org/project/timem/) is an unrelated profiler that uses the same import. [Other installation options](docs/releasing.md)
 
-## Ask for context inside a processor
+## A report arrives two hours late
 
-A processor can look back when a decision calls for it. Here a passed test can change a rehearsal plan. The lookup also works if the test arrives **after** the review.
+The crew wants to rehearse. At noon there is no wind test on file. At 14:00 a report comes in for a test performed at 11:30. TiMem updates the review while keeping the earlier answer available.
+
+<p align="center">
+  <a href="https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4">
+    <img src="https://raw.githubusercontent.com/2049lab/timem/main/docs/media/replay.gif" alt="A late wind test changes the review from Wait to Rehearse. Rewinding to 13:00 restores Wait." width="100%">
+  </a>
+  <br>
+  <a href="https://github.com/2049lab/timem/releases/download/v0.2.0/timem.mp4">Download the 40-second film</a> · <a href="https://github.com/2049lab/timem/tree/main/tools/film">Render it from Python</a>
+</p>
+
+A processor can consult earlier segments **at the point where it needs them**. It can read its own stream, selected streams, or all streams permitted by its policy. A query that returns nothing still matters. TiMem remembers the window it checked.
 
 ```python
 from datetime import timedelta
 from timem import Finding, Memory, Stream
 
 def review(event, ctx):
-    tests = ctx.history("bench", topic=event.topic, limit=1)
-    if tests and tests[0].text == "passed":
-        return Finding("Schedule a rehearsal.")
-    return Finding("Wait for a passing test.")
+    reports = ctx.history("bench", topic=event.topic, limit=1)
+    if not reports:
+        return Finding("Wait")
+    return Finding("Rehearse" if reports[0].text == "Passed" else "Retest")
 
 streams = [
     Stream("bench", "activity"),
     Stream("review", processor=review, read=("bench",), lookback=timedelta(hours=2)),
 ]
+
 with Memory(streams=streams) as m:
-    m.add("Check readiness", stream="review", topic="walk",
+    m.add("Ready?", stream="review", topic="walk",
           at="2024-04-03T12:00:00Z", observed_at="2024-04-03T12:00:00Z")
-    report = m.add("passed", stream="bench", topic="walk", source="run-1",
+    assert m.search(stream="review")[0].text == "Wait"
+
+    report = m.add("Passed", stream="bench", topic="walk", source="run-1",
                    at="2024-04-03T11:30:00Z", observed_at="2024-04-03T14:00:00Z")
-    then = m.recall("walk", as_of="2024-04-03T13:00:00Z")
-    assert "Wait" in then.overview
     decision = m.search(stream="review")[0]
-    assert decision.text == "Schedule a rehearsal."
+    assert decision.text == "Rehearse"
     assert m.trace(decision)[1].ref == report
 
-    corrected = m.update(report, text="failed")
-    assert "Wait" in m.search(stream="review")[0].text
+    corrected = m.update(report, text="Failed")
+    assert m.search(stream="review")[0].text == "Retest"
     m.delete(corrected)
-    assert not m.search(stream="review")[0].basis
+    assert m.search(stream="review")[0].text == "Wait"
 ```
 
-Each read has a time window, an allowed set of streams and a shared result budget. History ends strictly before the current input starts. timem remembers even an empty lookup and replays affected processors when relevant evidence arrives, moves, changes or disappears.
+History is read-only, scoped to one user and strictly earlier than the current event. An invocation shares one budget across its reads. Late arrivals, corrections and deletions trigger a replay of affected processors in time order. [How replay works](docs/architecture.md)
 
-## Reading and writing
+## From a story to a single turn
+
+A source can cover more than one topic. A topic can span many sources and days. TiMem uses the topic and a time gap to group related segments into episodes. Each point inside a segment keeps its original location.
+
+```python
+from timem import Memory
+
+with Memory() as m:
+    m.add(stream="chat", topic="walk", at="2024-04-03T09:00:00Z", data={"messages": [
+        "Can we keep the path lit in a breeze?",
+        "Built a tall lantern.",
+        "Feedback: it fell over.",
+        "Instead use a wide base.",
+        {"text": "Bring tea.", "topic": "picnic"},
+        "Who can test it?",
+    ]})
+    m.add(stream="image", topic="walk", at="2024-04-03T09:10:00Z", uri="file:prototype.jpg")
+    episode = m.recall("walk").episodes[0]
+    chat, photo = episode.segments
+    assert chat.points[-1].locator == "$.messages[5]"
+    assert photo.status == "pending"
+    assert m.get(photo.ref).uri == "file:prototype.jpg"
+```
+
+The conversation yields a trigger, action, feedback, turn and open question. Tea stays in the picnic topic. A photo without a description stays pending. The built-ins use structure and literal cues. Add your own rules or connect a recognizer through a [stream processor](docs/processors.md).
+
+| Start with | What you can build |
+| --- | --- |
+| [Project history](examples/story.py) | Trace a review through team chat, an AI session, drawings and a corrected report. |
+| [Motion sensors](examples/imu.py) | Use a boarding record to reconsider what looks like walking in three-axis acceleration data. |
+| [Overnight sleep log](examples/sleep.py) | Pair two manual entries across midnight, even when the wake entry arrives first. |
+| [Photo bursts](examples/photos.py) | Separate overlapping albums and add a caption to an unprocessed frame. |
+| [App connector](examples/connector.py) | Import pages atomically, retry old pages safely and pass JSON evidence to a [Swift reader](examples/Trace.swift). |
+
+## How well does it handle time?
+
+On [Agent Memory Benchmark v1](https://github.com/memvara/memvara/tree/a92d2f8a1e056ec845a7a768844ab99ddba836cd/benchmarks/agent_memory), **TiMem with a structured adapter scored 95/100** under strict matching. No model was used. All 262 observations were synthetic and 83 questions supplied both a subject and a predicate.
+
+| Historical state and changes | Knowledge time | Provenance | Open retrieval |
+| :---: | :---: | :---: | :---: |
+| **47/47** | **7/7** | **11/11** | **9/14** |
+
+Multi-hop retrieval remains weak at **2/6**. These are development results on a public dataset. Our separate offline replay check passed 512 live and 512 historical assertions covering both answers and evidence paths. [Baselines, limitations and reproduction commands](docs/benchmarks.md)
+
+## API at a glance
 
 | Call | Behavior |
 | --- | --- |
-| `add(text, stream=..., source=..., at=..., end=..., observed_at=...)` | Returns a versioned `Ref`. A stable source makes equal retries idempotent within a user and stream. |
-| `update(ref, **changes)` / `delete(ref)` | Require the current ref. Return a new revision for a change. Stale writes raise `Conflict`. |
-| `get(ref)` / `versions(ref)` | Resolve an exact original or inspect its journal, including retired versions. Deletion is a tombstone. |
-| `search("text", stream=..., topic=...)` | Literal case-insensitive matches in segment text, topics and points, newest first. |
-| `timeline(gap=...)` | Group by topic and time, oldest episode first. Untagged sources stay separate. Default gap is two hours. |
-| `recall("walk")` | Exact topic across streams and episodes. Inspect `.overview`, `.sources` and `.truncated`. |
-| `trace(segment)` | Follow the processor's actual reads breadth-first, starting with the segment. |
+| `m.add(..., stream=..., source=...)` | Return a versioned reference. Retry the same content with a stable source. |
+| `m.ingest(page)` | Commit a page of versioned changes atomically, including explicit tombstones. |
+| `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
+| `m.search("wind")` | Find literal, case-insensitive matches in topics, summaries and points. |
+| `m.timeline(gap=...)` | Group the most recent matching segments into chronological episodes. |
+| `m.recall("walk")` | Read an exact topic across streams. Inspect `.overview`, `.sources` and `.truncated`. |
+| `m.trace(segment)` | Follow the segments the processor read, starting at the result. |
+| `m.get(ref)` · `m.versions(ref)` | Resolve an exact original or inspect its revision history. |
+| `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
 
-All reads accept `as_of` for a knowledge snapshot. Use offset-aware datetimes or ISO timestamps. `start` and `end` on search, timeline and recall select overlapping events in that snapshot. `limit` bounds returned segments before grouping. See [time semantics and costs](docs/architecture.md).
+All reads accept `as_of`. Use offset-aware timestamps. Filters `start` and `end` select overlapping events within that snapshot.
 
-## Run the examples
+## Before connecting an app
+
+- Use a trusted processor and protect the database. The host app controls authorization. A deletion keeps the previous revisions in the journal.
+- Historical reads can replay visible inputs with the current processor code. Store expensive recognition results as timestamped revisions.
+- Use the [integration guide](docs/integrations.md) for ordered feeds and JSON output. The [architecture guide](docs/architecture.md) covers limits, transaction boundaries and replay costs.
+
+## Development
 
 ```sh
 git clone https://github.com/2049lab/timem.git
 cd timem
-python -m pip install .
+python -m pip install . pytest ruff build
+python -m pytest -q
 python examples/story.py
-python examples/imu.py
-python examples/sleep.py
-python examples/photos.py
+python benchmarks/replay.py
 ```
 
-| Example | What changes the result |
-| --- | --- |
-| [Project story](examples/story.py) | A chat requirement gates a second lookup. A late report and its correction change a review. |
-| [IMU](examples/imu.py) | A synthetic three-axis signal looks step-like until a boarding record supplies context. |
-| [Sleep log](examples/sleep.py) | A late bedtime pairs with a wake entry across midnight. A correction shortens the interval. |
-| [Photo sequence](examples/photos.py) | Album and time separate bursts. A missing caption becomes searchable after a revision. |
-
-## Scope
-
-timem is a local, synchronous library. Topics are explicit, matching is literal, and an episode is a time grouping. A history link records what was read, without asserting causality. Supply your own OCR, ASR, vision or language model when needed. Use trusted processors and protect the SQLite file. User scoping does not authenticate callers. Historical queries can replay processors. See [extension guidance](docs/processors.md) before connecting external services.
-
-For development, install `pytest`, `build` and `ruff`, then run `python -m pytest`, `ruff check src tests examples` and `python -m build`.
-
-[MIT](LICENSE)
+[MIT license](LICENSE)

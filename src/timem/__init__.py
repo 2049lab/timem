@@ -3,6 +3,7 @@
 from .context import Context
 from .memory import Memory
 from .model import (
+    Change,
     Conflict,
     Episode,
     Event,
@@ -15,9 +16,11 @@ from .model import (
     Segment,
     Story,
     Stream,
+    to_json,
 )
 
 __all__ = [
+    "Change",
     "Conflict",
     "Context",
     "Episode",
@@ -32,4 +35,5 @@ __all__ = [
     "Segment",
     "Story",
     "Stream",
+    "to_json",
 ]
