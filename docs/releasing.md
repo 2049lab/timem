@@ -30,4 +30,10 @@ python -m twine check --strict dist/*
 
 Update the version in `pyproject.toml` and the installation links together. After CI passes, push the matching tag on the tested commit, such as `v0.2.0`. The release workflow checks the version, runs the tests, builds both packages and runs every example against the installed wheel outside the checkout. A separate job verifies the checksums and creates the release. Only that job can write repository contents.
 
-PyPI publishing is separate. The workflow never uploads packages to an index. Before offering an index install, [confirm ownership of the distribution name](https://docs.pypi.org/project-management/choosing-a-name/) and verify an actual release there.
+## Promote a verified release to PyPI
+
+The [PyPI workflow](https://github.com/2049lab/timem/actions/workflows/pypi.yml) uses the two GitHub release files unchanged. Review the wheel and source hashes against the release and commit them in `.github/pypi.sha256`. Main branch pushes that change the manifest or workflow only verify the download. Normal version tags do not publish to PyPI.
+
+Before the first upload, register a [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for `timem-core` on the intended owner's PyPI account. Use the GitHub owner `2049lab`, repository `timem`, workflow filename `pypi.yml` and environment `pypi`. Existing projects use the corresponding publishing settings on their project page.
+
+To publish, manually run the workflow on main or push a dedicated `pypi-v<version>` tag at the reviewed commit. Only the upload job receives an identity token. After upload a fresh virtual environment installs the exact version from the public PyPI index and checks a memory round trip.
