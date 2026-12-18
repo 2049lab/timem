@@ -102,7 +102,7 @@ We ran LoCoMo with the example scorer and reused cached vectors for
 LongMemEval-S. Both use first-token pooling, L2 normalization and cosine
 similarity over the first 512 tokens, with no query instruction. The cache
 was keyed by text and model. No question labels enter scoring. These historical runs used a shortlist of up to 64 passages. The current
-[ranking algorithm](architecture.md#add-a-similarity-signal) also scores recent evidence. Real deployments should
+[ranking algorithm](architecture.md) also scores recent evidence. Real deployments should
 budget for embedding time and distinguish weak results from evidence.
 
 ### Where the gap comes from
