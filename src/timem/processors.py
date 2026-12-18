@@ -8,7 +8,8 @@ from collections.abc import Iterator, Sequence
 from statistics import fmean
 from typing import Any
 
-from . import media
+from . import blocks, media
+from .inputs import TYPES
 from .model import Event, Finding, Point, Stream, label
 
 # The first matching prefix wins. Explicit stage annotations always win over rules.
@@ -200,6 +201,8 @@ def _observation(data: dict, path: str) -> Finding:
 def process(event: Event, stream: Stream) -> list[Finding]:
     """Keep original speech, observations and unresolved requests side by side."""
     data = event.data
+    if event.ref.stream in TYPES and "blocks" in data:
+        return blocks.findings(event)
     timeline = media._Timeline()
     readings = []
     for i, note in enumerate(data.get("observations", [])):

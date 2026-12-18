@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from . import evolution, retrieval, storage
+from .inputs import TYPES
 from .model import Conflict, Time, label, stamp
 
 if TYPE_CHECKING:
@@ -62,6 +63,7 @@ def build(
         ids = {part.link: f"n{i}" for i, part in enumerate(page)}
         nodes = []
         observed = {}
+        sources = {}
         for part in page:
             ref = part.ref
             state = states[part.link]
@@ -69,11 +71,21 @@ def build(
                 # A replay may use a scratch index. Resolve the exact revision in the
                 # original read transaction without loading any source payload.
                 event = memory._db.execute(
-                    """SELECT observed FROM events WHERE user=? AND stream=? AND source=?
+                    """SELECT observed, CASE WHEN ? THEN json_extract(data,'$.source.item_id') END
+                       FROM events WHERE user=? AND stream=? AND source=?
                        AND version=? AND observed<=? AND finish<=? AND NOT deleted""",
-                    (ref.user, ref.stream, ref.source, ref.version, cutoff, cutoff),
+                    (
+                        ref.stream in TYPES,
+                        ref.user,
+                        ref.stream,
+                        ref.source,
+                        ref.version,
+                        cutoff,
+                        cutoff,
+                    ),
                 ).fetchone()
                 observed[ref] = event[0] if event else ""
+                sources[ref] = event[1] if event and isinstance(event[1], str) else ref.source
             basis = [ids[link] for link in part.basis if link in ids]
             text = part.text
             if part.status == "pending" and (
@@ -85,7 +97,7 @@ def build(
                 {
                     "id": ids[part.link],
                     "stream": _display(ref.stream),
-                    "source": _display(ref.source),
+                    "source": _display(sources[ref]),
                     "version": ref.version,
                     "part": part.part,
                     "at": stamp(part.interval[0]),

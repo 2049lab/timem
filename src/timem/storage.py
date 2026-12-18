@@ -15,6 +15,7 @@ from typing import Iterable, Iterator
 from . import assets, evolution, processors, retrieval
 from .context import Context
 from .inference import Judge, Model
+from .inputs import TYPES
 from .model import Event, Finding, Hint, Link, Point, Ref, Segment, Stream, instant, stamp
 
 PROCESSING = ContextVar("timem_processing", default=False)
@@ -341,7 +342,7 @@ class Index:
     def project(self, item: Event) -> None:
         r = item.ref
         policy = self.streams.get(r.stream) or Stream(
-            r.stream, r.stream if r.stream != "notes" else "text"
+            r.stream, TYPES.get(r.stream, r.stream if r.stream != "notes" else "text")
         )
         ctx = Context(
             item,

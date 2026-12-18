@@ -129,8 +129,15 @@ function button(cls,handler){const b=el("button",cls);b.onclick=handler;return b
 for(const k of ["time","graph","out","in","search"])$(k==="search"?"filter":k).prepend(icon(k));
 const streams=[...new Set(nodes.map(n=>n.stream))];
 const joined=new Set(nodes.filter(n=>n.basis.some(id=>all.get(id)?.stream!==n.stream)).map(n=>n.stream));
+const labels=new Map([
+ ["conversation/agent.session","AI 会话"],["conversation/transcript.ambient","语音转写"],
+ ["document/note","笔记"],["document/doc","参考文档"],
+ ["media/image","图片"],["media/audio","录音"],["media/video","视频"],["media/file","文件"]
+]);
+const laneName=s=>labels.get(s)||s;
 function type(s){
  if(joined.has(s))return "join";
+ if(s==="conversation/agent.session")return "chat";
  if(/对话|聊天|消息|chat|dialog|messag/i.test(s))return "chat";
  if(/照片|图片|图像|photo|image|video/i.test(s))return "image";
  if(/转写|录音|声音|音频|audio|voice|transcript|meeting/i.test(s))return "audio";
@@ -140,7 +147,7 @@ function type(s){
 const order=["chat","image","audio","sensor","doc","join"];
 streams.sort((a,b)=>order.indexOf(type(a))-order.indexOf(type(b)));
 const color=s=>({chat:"#4264fd",image:"#24a897",audio:"#eea034",sensor:"#1f9c93",doc:"#9067ce",join:"#3458ff"}[type(s)]);
-const phase={continued:"延续",started:"开始",changed:"变化",pending:"待处理",uncertain:"待确认"};
+const phase={reference:"参考资料",continued:"延续",started:"开始",changed:"变化",pending:"待处理",uncertain:"待确认"};
 const day=86400000;
 let local=true,mode="time",zoom=0,month="",lane="",sel=nodes.findLast(n=>n.basis.length)||nodes.at(-1);
 let visible=[],group=[],wires=[],boxes=new Map(),clock=value=>new Date(value);
@@ -166,7 +173,7 @@ function initDates(){
 function detailLink(n,relation){
  const b=button("link"+(sel===n?" current":""),()=>choose(n,true));
  const text=el("span"),t=el("time","",stamp(n));t.append(el("small","",relation));
- t.querySelector("small").textContent=relation==="引用证据"?n.stream:relation;
+ t.querySelector("small").textContent=relation==="引用证据"?laneName(n.stream):relation;
  text.append(t,el("b","",title(n)));b.title=n.text;b.append(text,icon("right"));return b
 }
 function related(n){
@@ -184,8 +191,8 @@ function showPanel(){
  if(lane){
   const items=visible.filter(t=>t.stream===lane);
   const parents=[...new Set(items.flatMap(t=>t.basis.map(id=>all.get(id).stream)).filter(s=>s!==lane))];
-  panel.append(el("h2","",lane),el("p","meta",items.length+" 条记录 · "+new Set(items.map(n=>n.memory)).size+" 条主线"));
-  if(parents.length)panel.append(el("p","meta","综合自 "+parents.join("、")));
+  panel.append(el("h2","",laneName(lane)),el("p","meta",items.length+" 条记录 · "+new Set(items.map(n=>n.memory)).size+" 条主线"));
+  if(parents.length)panel.append(el("p","meta","综合自 "+parents.map(laneName).join("、")));
   const highlights=items.filter(n=>n.highlight);
   list("主线摘要",highlights,n=>phase[n.phase]||n.status);
   list("其余记录",items.filter(n=>!n.highlight),n=>phase[n.phase]||n.status);
@@ -193,7 +200,7 @@ function showPanel(){
  }
  const n=sel;
  panel.append(el("h2","",n.basis.length?"关联详情":"记录详情"));
- const label=el("div","when");label.append(icon(type(n.stream)),el("span","",n.stream),el("time","",stamp(n)));
+ const label=el("div","when");label.append(icon(type(n.stream)),el("span","",laneName(n.stream)),el("time","",stamp(n)));
  const text=raw(n),heading=title(n),body=text.startsWith(heading+" · ")?text.slice(heading.length+3):text;
  panel.append(label,el("h3","",heading));
  if(body!==heading)panel.append(el("p","quote",n.basis.length?body:"“"+body+"”"));
@@ -201,10 +208,10 @@ function showPanel(){
 
  const refs=related(n);
  list("引用证据",refs.filter(t=>n.basis.includes(t.id)),t=>"引用证据");
- list("引用了这条记录",refs.filter(t=>t.basis.includes(n.id)),t=>t.stream);
- if(group.length>1)list("这段时间的其他记录",group.filter(t=>t!==n),t=>t.stream);
- list("同一经历",refs.filter(t=>relation(n,t)==="同一经历"),t=>t.stream);
- list("同一主线",refs.filter(t=>relation(n,t)==="同一主线"),t=>t.stream+" · "+phase[t.phase]);
+ list("引用了这条记录",refs.filter(t=>t.basis.includes(n.id)),t=>laneName(t.stream));
+ if(group.length>1)list("这段时间的其他记录",group.filter(t=>t!==n),t=>laneName(t.stream));
+ list("同一经历",refs.filter(t=>relation(n,t)==="同一经历"),t=>laneName(t.stream));
+ list("同一主线",refs.filter(t=>relation(n,t)==="同一主线"),t=>laneName(t.stream)+" · "+phase[t.phase]);
  if(n.missing)panel.append(el("p","meta",n.missing+" 条引用在快照范围之外"));
  panel.append(el("h4","","证据位置"),el("code","",n.source+" · v"+n.version+" · "+n.locator));
  const d=el("details");d.append(el("summary","","查看原文与时间"));
@@ -273,7 +280,7 @@ function timeline(){
   const band=el("div","row"+extra);band.style.gridRow=j+2;map.append(band);
   const head=button("lane"+extra,()=>{lane=lane===s?"":s;group=[];render();if(lane&&innerWidth<=850)panel.scrollIntoView({block:"start"})});
   head.setAttribute("aria-pressed",lane===s);head.title=s+" · 查看流内记录";
-  const info=el("span");info.append(el("b","",s),el("small","",events.length+" 条记录"));
+  const info=el("span");info.append(el("b","",laneName(s)),el("small","",events.length+" 条记录"));
   head.append(icon(type(s)),info);place(head,1,j+2);
   for(let i=0;i<slots;i++){
    const eventsHere=events.filter(n=>bucket(n)===i);
@@ -311,7 +318,7 @@ function graph(){
  const prev=el("div","stack"),active=el("div","stack"),next=el("div","stack");map.append(prev,active,next);
  function tile(n,rel){
   const b=button("tile",()=>choose(n,true));b.title=n.text;b.setAttribute("aria-pressed",n===sel);
-  b.append(el("small","",stamp(n)),el("b","",title(n)),el("small","",n.stream+" · "+rel));boxes.set(n.id,b);return b
+  b.append(el("small","",stamp(n)),el("b","",title(n)),el("small","",laneName(n.stream)+" · "+rel));boxes.set(n.id,b);return b
  }
  const middle=tile(sel,"当前节点");active.append(middle);
  for(const t of related(sel)){
@@ -333,7 +340,7 @@ function graph(){
 }
 function render(){
  const q=$("search").value.toLocaleLowerCase().trim();
- visible=nodes.filter(n=>stamp(n).startsWith(month)&&(!q||[n.stream,n.text,n.source,...n.points.map(p=>p.text)].join(" ").toLocaleLowerCase().includes(q)));
+ visible=nodes.filter(n=>stamp(n).startsWith(month)&&(!q||[n.stream,laneName(n.stream),n.text,n.source,...n.points.map(p=>p.text)].join(" ").toLocaleLowerCase().includes(q)));
  if(!visible.includes(sel))sel=visible.findLast(n=>n.basis.length)||visible.at(-1);
  for(const k of ["time","graph"])$(k).setAttribute("aria-pressed",mode===k);
  $("summary").textContent=visible.length+" / "+nodes.length+" 条"+(data.truncated?" · 部分快照":"");

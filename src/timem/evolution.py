@@ -12,6 +12,7 @@ from typing import Iterable, Iterator
 
 from . import retrieval
 from .inference import Judge
+from .inputs import REFERENCES
 from .model import Episode, Interpretation, Link, Ref, Segment, Story, instant, stamp
 
 GAP = timedelta(hours=2)
@@ -45,7 +46,7 @@ _HEDGE = re.compile(
     r"\b(?:maybe|possibly|uncertain|unconfirmed|might)\b|可能|不确定|疑似|待确认|也许", re.I
 )
 _TITLE = re.compile(r"《([^》]{1,64})》|「([^」]{1,64})」|“([^”]{1,64})”")
-_CODE = re.compile(r"(?=.*[a-z])(?=.*[0-9])[a-z0-9]+$")
+_CODE = retrieval.CODE
 
 
 def _id(s: Segment) -> str:
@@ -197,15 +198,23 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
     score = (0.0, 0)
     histories: dict[str, list[sqlite3.Row]] = {}
     for pos, row in candidates.items():
-        if row["phase"] not in ("pending", "uncertain"):
+        if row["phase"] not in ("pending", "uncertain", "reference"):
             histories.setdefault(row["memory"], []).append(row)
+        old = json.loads(row["words"])
         weight = _affinity(
             words,
-            json.loads(row["words"]),
+            old,
             s.text,
             s.at - instant(row["finish"]),
             row["stream"] == s.ref.stream,
         )
+        if (s.ref.stream in REFERENCES) != (row["stream"] in REFERENCES):
+            # A single nearby noun cannot turn a reference into evidence of
+            # a personal event. Explicit identifiers must agree on both sides.
+            if weight < 1:
+                continue
+            if weight < 4 and any(_CODE.fullmatch(t) for t in words + old):
+                continue
         if weight and (weight, pos) > score:
             score, best = (weight, pos), row
     if best is not None or not words or not complete:
@@ -311,6 +320,7 @@ def _evidence(db, user, address):
 def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None = None) -> None:
     words, value = _features(s)
     prior = _prior(db, s, words)
+    reference = s.ref.stream in REFERENCES
     ancillary = s.locator in ("$.acoustic", "$.visual", "$.frames", "$.motion")
     # Whole-source measurements have no unique parent turn. They remain
     # searchable without replacing speech or confirming a tentative report.
@@ -323,6 +333,7 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
         or value
         or s.basis
         or ancillary
+        or reference
         or s.locator == "$.samples"
         or s.status != "ready"
     ):
@@ -366,7 +377,7 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
         uncertain = head["phase"] in ("pending", "uncertain")
         # A change within a conversation can be part of that same episode.
         split = (value and changed) or (bool(tentative) != uncertain)
-        if same_window and not split:
+        if same_window and not split and reference == (head["phase"] == "reference"):
             episode = head["episode"]
             phase = head["phase"]
         else:
@@ -375,7 +386,9 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
         if not prior:
             value = ""
         phase = "pending" if s.status == "pending" else "uncertain"
-    weight = -1 if tentative else 2 if changed else int(episode == anchor)
+    elif reference:
+        phase = "reference"
+    weight = -1 if tentative or reference else 2 if changed else int(episode == anchor)
     trail = _compact(head, s, weight)
     r = s.ref
     fields = (
@@ -494,6 +507,7 @@ def complete(
     states: dict[Link, sqlite3.Row],
     cutoff: str,
     limit: int,
+    query: str,
 ) -> bool:
     """Follow a strong lead into its compact history. Never relay a reopened link."""
     if not rows or limit == 1:
@@ -510,10 +524,15 @@ def complete(
     ).fetchone()
     trail = json.loads(head[0])
     changes = [item for item in trail if item[5] == 2]
-    if not changes:
+    # A direct identifier can name the whole history. Its latest outcome may
+    # have no reason to repeat that identifier, even if no value changed.
+    requested = {t for t in retrieval.tokens(query) if _CODE.fullmatch(t)}
+    if not changes and not requested.intersection(json.loads(states[rows[0].link]["words"])):
         return False
     # Retain the most recent confirmed state even after a pending measurement.
-    supported = next((item for item in reversed(trail) if item[5] >= 0), trail[0])
+    supported = next((item for item in reversed(trail) if item[5] >= 0), None)
+    if supported is None:
+        return False
     addresses = [_address(row) for row in rows]
     # A change is meaningful relative to the state on either side of it.
     candidates = [supported]
@@ -523,6 +542,10 @@ def complete(
     for item in candidates:
         if item[:4] in addresses:
             continue
+        s = _evidence(db, user, item)
+        state = lookup(index, s, cutoff)
+        if requested and _conflict(requested, json.loads(state["words"])):
+            continue
         if len(rows) >= limit:
             # Preserve the strongest lead. Only replace a redundant tail when
             # every selected piece belongs to this one history.
@@ -530,10 +553,8 @@ def complete(
                 break
             states.pop(rows.pop().link)
             displaced = True
-        s = _evidence(db, user, item)
-        if s.link not in states:
-            states[s.link] = lookup(index, s, cutoff)
-            rows.append(s)
+        states[s.link] = state
+        rows.append(s)
     return displaced
 
 

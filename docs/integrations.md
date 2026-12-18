@@ -36,7 +36,82 @@ with Memory() as m:
 
 A call without `user_id` on a shared handle uses the default journal. References never select a user automatically. A handle opened with `user=` rejects attempts to switch users. These are data partitions. Always verify an identity in the host. A stream filter on the read side cannot revoke information already captured by a processor. Use separate databases or trusted policies for separate audiences.
 
-## Import contract
+## Ingest typed items or segments
+
+If your application already produces segments, pass its authorized page directly.
+Keep one representation per feed. A combined page indexes only the segment
+entries and uses matching originals to recover exact media clocks and file blob IDs.
+
+```python
+from timem import Memory
+
+def read_page(host, user, query):
+    with Memory(user=user) as m:
+        page = host.segments(user, page_size=50)
+        m.ingest(page)
+        return [(hit.text, m.locate(hit)) for hit in m.search(query)]
+```
+
+Use `m.ingest(host.items(user), blobs=approved_bytes)` for originals. Supply a
+mapping from blob IDs to bytes only when local processing needs them.
+Alternatively, read a blob on demand with the host's own authorization checks
+using the `blob_id` returned by `m.locate(hit)`. Keep your database open across
+pages and advance the host cursor after each successful import.
+
+The pair `kind/subtype` becomes the stream name. These eight pairs are recognized
+on typed input. Custom streams still accept ordinary journal changes.
+
+| Stream | Item payload | Evidence |
+| --- | --- | --- |
+| `conversation/transcript.ambient` | `messages[]` with ID, timestamp and content blocks | Individual utterances with roles and message IDs |
+| `conversation/agent.session` | The same message shape | Main conversation turns, excluding tool and system messages |
+| `document/note` | Ordered `content[]` and optional `attachments[]` | Mixed text and media with block positions |
+| `document/doc` | Ordered content and optional title or author | Reference sections with character offsets for long or sectioned text |
+| `media/image` | A single `ref` or an array of `files` | Descriptions and image positions, with blob IDs when supplied |
+| `media/audio` | A recording and optional `transcript` | Text or timed utterances |
+| `media/video` | A recording and optional `script` | Text or shots with source timecodes |
+| `media/file` | File reference and MIME type | Extracted reference text and source coordinates |
+
+An item has an `item_id`, `occurred_at`, `kind`, `subtype` and `payload`.
+Media payloads repeat the subtype as `media_type`. Use a `ref` containing a
+`blob_id` or `url`. A transcript or script can contain `text` or a `segments`
+array of objects with `text` and `time_ms: [start, end]`. Supplied descriptions
+and transcripts take precedence. With bytes, missing results use registered
+`caption`, `transcript`, `script` or `file_text` recognizers returning text.
+UTF-8 text files have a local decoder. Other unresolved blocks remain pending.
+Blob bytes passed this way stay at the host. TiMem persists their digest and
+derived observations. URLs are never fetched. Use `Change(content=...)` for
+SDK-managed originals.
+
+A prepared segment carries `segment_id`, `kind`, `subtype` and `entries[]`.
+Each entry has `at`, optional `end_at`, ordered `content` blocks and
+`source.item_id` with an optional `source.locator`. Entry clocks can be rounded.
+For absolute millisecond precision pass `{"segments": segments, "items": originals}`
+with matching versions. File offsets remain available either way. A text-only excerpt without a
+file reference resolves to its item ID. Include the matching authorized file
+item to recover its blob ID. Each entry
+is visible as a unit at its end time. Whole-segment summaries are ignored so
+that an earlier turn cannot reveal a later one.
+
+Document and file references remain searchable and marked `[reference]`. They
+cannot replace a personal memory's `current` episode. They are excluded from
+automatic history prompts. A custom processor may explicitly consult them.
+
+**Identity and changes.** Keep the returned refs, one per message or prepared
+entry and one per other original. Identity uses the owner app, item and source
+locator within the stream. Without a locator the segment sequence and entry
+index must stay stable. A changed segmentation needs explicit removal of
+retired keys. Use the upstream item version or pass `revision=` on import
+(default 1 when absent). Set `observed_at=` to the time the observation became
+available, especially for late arrivals. Otherwise the row's observation,
+update or creation timestamp is used, then import time. Replay identical
+bytes on retries. Send `Change(ref.stream, ref.source, revision, deleted=True)`
+for each removed source. A partial page never implies deletion.
+
+[Run a late photograph through three revisions](../examples/observations.py)
+and compare the history before and after withdrawal.
+
+## Journal change contract
 
 - Pass `Change` values or dictionaries with the same fields. Use one stable `stream` and `source` pair per upstream item. The handle supplies the user. A record is a full replacement. Omitted metadata is cleared.
 - Supply a nonnegative integer `revision` below 2⁶³ that increases per source. Gaps are fine. Keep separate keys for separate accounts. If the upstream lacks revisions, assign an ordered sequence in your connector and retain it across retries.

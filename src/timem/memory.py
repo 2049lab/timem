@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from . import assets, evolution, media, processors, retrieval, storage
 from .inference import Judge, Model
+from .inputs import TYPES, locate, normalize
 from .model import (
     Change,
     Conflict,
@@ -216,14 +217,20 @@ class Memory:
         policy = self._streams.get(stream)
         return policy.want if policy and not want else want
 
-    def _prepare(self, item: Event, inputs: assets.Input) -> Event:
+    def _prepare(
+        self, item: Event, inputs: assets.Input, blobs: Mapping[str, bytes] | None = None
+    ) -> Event:
         self._validate(item)
         name = item.ref.stream
         policy = self._streams.get(name)
         token = storage.PROCESSING.set(True)
         try:
             result = inputs.project(
-                self._db, item, policy.kind if policy else name, self._recognizers
+                self._db,
+                item,
+                policy.kind if policy else TYPES.get(name, name),
+                self._recognizers,
+                blobs,
             )
         finally:
             storage.PROCESSING.reset(token)
@@ -342,11 +349,17 @@ class Memory:
             return self._store(None, item, inputs)
 
     def ingest(
-        self, changes: Iterable[Change | Mapping[str, Any]], *, user_id: str | None = None
+        self,
+        changes: Iterable[Change | Mapping[str, Any]] | Mapping[str, Any] | Change,
+        *,
+        user_id: str | None = None,
+        revision: int | None = None,
+        observed_at: Time | None = None,
+        blobs: Mapping[str, bytes] | None = None,
     ) -> list[Ref]:
-        """Atomically import a page of full snapshots. Each retry returns its original ref."""
+        """Import authorized items, segments or journal changes in one transaction."""
         self = self._scope(user_id)
-        page = [row if isinstance(row, Change) else Change(**row) for row in changes]
+        page = list(normalize(changes, revision, observed_at, blobs, self._user))
         with self._transaction(write=True):
             now = _now()
             pending: list[tuple[Event | None, Event]] = []
@@ -364,13 +377,17 @@ class Memory:
                     self._index.replace(pending)
                     pending.clear()
                     touched.clear()
-                refs.append(self._import_change(row, now, pending))
+                refs.append(self._import_change(row, now, pending, blobs))
                 touched.add(key)
             self._index.replace(pending)
             return refs
 
     def _import_change(
-        self, row: Change, now: datetime, pending: list[tuple[Event | None, Event]]
+        self,
+        row: Change,
+        now: datetime,
+        pending: list[tuple[Event | None, Event]],
+        blobs: Mapping[str, bytes] | None,
     ) -> Ref:
         key = self._user, row.stream, row.source
         last = self._db.execute(
@@ -429,7 +446,7 @@ class Memory:
                 raise Conflict("deleted sources cannot be reused")
             if old and seen < old.observed_at:
                 raise ValueError("revision predates the previous observation")
-            item = self._prepare(item, inputs)
+            item = self._prepare(item, inputs, blobs)
             storage.append(self._db, item)
             inputs.save(self._db, item)
             pending.append((old, item))
@@ -555,6 +572,15 @@ class Memory:
                 raise KeyError(ref)
             return storage.event(row)
 
+    def locate(
+        self, segment: Segment, *, user_id: str | None = None, as_of: Time | None = None
+    ) -> dict[str, Any]:
+        """Resolve a visible hit to its upstream item, block and source coordinates."""
+        self = self._scope(user_id)
+        cutoff = _now() if as_of is None else as_of
+        self.trace(segment, as_of=cutoff, limit=1)
+        return locate(self.get(segment.ref, as_of=cutoff), segment)
+
     @contextmanager
     def _snapshot(self, as_of: Time | None) -> Iterator[tuple[sqlite3.Connection, str]]:
         with self._transaction():
@@ -608,7 +634,7 @@ class Memory:
                         )
                         if ranked and query:
                             displaced = evolution.complete(
-                                db, index, rows, states, cutoff, limit
+                                db, index, rows, states, cutoff, limit, query
                             )
 
             where = "s.user=? AND s.finish<=?"

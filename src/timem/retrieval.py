@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from itertools import zip_longest
 from typing import Any, Callable, Iterable, Iterator, Optional
 
+from .inputs import REFERENCES
 from .model import Passage, Point, Segment, instant, stamp
 from .processors import preview
 
@@ -137,6 +138,9 @@ def indexed(db: sqlite3.Connection, user: str) -> bool:
 
 def _key(row):
     return row["stream"], row["source"], row["part"]
+
+
+CODE = re.compile(r"(?=.*[a-z])(?=.*[0-9])[a-z0-9]+$")
 
 
 def _strength(term: str) -> float:
@@ -565,6 +569,9 @@ def rank(
         _corroborate(pool, words, scores, raw, terms)
     # Restore context by following shared cues in a few strong witnesses, never a
     # global nearest neighbour. Each extra hop loses weight and consumes probes.
+    # A weak text bridge should not switch to another record identifier.
+    # Direct matches, explicit citations and synchronized tracks remain eligible.
+    requested_ids = {t for t in terms if CODE.fullmatch(t) and hits.get(t)}
     frontier = sorted(scores, key=priority, reverse=True)[:4]
     for _ in range(2 if expand else 0):
         if not frontier:
@@ -600,6 +607,10 @@ def rank(
                 for neighbor in linked:
                     if neighbor == k or neighbor in scores:
                         continue
+                    if requested_ids:
+                        other_ids = {t for t in words[neighbor] if CODE.fullmatch(t)}
+                        if other_ids and other_ids.isdisjoint(requested_ids):
+                            continue
                     overlap = (words[neighbor].keys() & words[k].keys()) - set(terms)
                     confidence = _bridge(
                         words[k],
@@ -819,8 +830,12 @@ def summarize(
     for s in rows:
         prefix = s.interval[0].strftime("%Y-%m-%d %H:%M  ")
         tag = f"[{s.status}] " if s.status != "ready" else ""
+        if s.ref.stream in REFERENCES:
+            tag = "[reference] " + tag
         if budget <= len(prefix) + len(tag) + 8:
-            prefix = tag = ""
+            prefix = ""
+            if s.ref.stream not in REFERENCES:
+                tag = ""
         partial = False
         bodies = [(s.text, s.locator, True)]
         if s.points and s.locator in ("$.messages", "$.chunks", "$.sections"):
@@ -863,6 +878,8 @@ def summarize(
     passages = []
     for i in sorted(range(len(sizes)), key=lambda j: rows[j].interval[0]):
         prefix, tag, turns, locators, partial = parts[i]
+        if sizes[i] <= len(prefix) + len(tag):
+            continue
         shown = _excerpts(turns, terms, sizes[i] - len(prefix) - len(tag))
         text = tag + " · ".join(body for _, body in shown)
         # A one-character budget may leave only an inserted ellipsis.

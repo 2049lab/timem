@@ -235,7 +235,8 @@ class Episode:
     @property
     def summary(self) -> str:
         return " / ".join(
-            (f"[{s.status}] " if s.status != "ready" else "")
+            ("[reference] " if self.phase == "reference" else "")
+            + (f"[{s.status}] " if s.status != "ready" else "")
             + (s.text if len(s.text) <= 240 else s.text[:239] + "…")
             for s in self.segments
         )
@@ -252,7 +253,7 @@ class Story:
     passages: tuple[Passage, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.episodes and not self.overview:
+        if self.episodes and not self.overview and not self.truncated:
             object.__setattr__(
                 self,
                 "overview",
@@ -265,7 +266,11 @@ class Story:
         if not self.id:
             return None
         return max(
-            (ep for ep in reversed(self.episodes) if ep.phase not in ("pending", "uncertain")),
+            (
+                ep
+                for ep in reversed(self.episodes)
+                if ep.phase not in ("pending", "uncertain", "reference")
+            ),
             key=lambda ep: ep.end,
             default=None,
         )

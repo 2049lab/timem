@@ -110,6 +110,15 @@ def record(model_dir, jpeg):
 
 **How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://github.com/2049lab/timem/blob/main/docs/architecture.md)
 
+## Already have timestamped observations?
+
+Pass a page of authorized items or segments to `m.ingest(page)`. TiMem can
+reuse existing transcripts, image descriptions and video shots. The
+[import guide](https://github.com/2049lab/timem/blob/main/docs/integrations.md)
+covers eight input types. [Run the example](https://github.com/2049lab/timem/blob/main/examples/observations.py)
+to see how a late shipping label connects a note to an unnumbered receipt,
+and how a correction separates them again.
+
 ## Follow a week on the timeline
 
 Run `python examples/timeline.py week.html` from the checkout with TiMem installed.
@@ -270,7 +279,8 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | Call | Behavior |
 | --- | --- |
 | `m.add(text_or_messages, source=...)` | Return a versioned reference. A stable source makes retries idempotent. |
-| `m.ingest(page)` | Commit a page of versioned changes atomically, including tombstones. |
+| `m.ingest(page)` | Import typed items, prepared segments or versioned changes atomically. |
+| `m.locate(hit)` | Resolve visible evidence to its original item, block, message, timecode or blob ID. |
 | `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
 | `m.search("wind")` | Prefer literal matches. Multi-term questions can fall back to ranked direct hits. Use `literal=True` to require the substring. |
 | `m.timeline()` | Browse episodes in event order. |

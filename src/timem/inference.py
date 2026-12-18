@@ -12,6 +12,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Callable
 
+from .inputs import REFERENCES
 from .media import Recognizer
 from .model import Segment, Stream, label, stamp
 
@@ -167,7 +168,9 @@ class Judge:
         where = """s.user=? AND s.finish>=? AND s.finish<? AND s.earliest>=?
                AND s.status='ready' AND s.locator NOT IN
                ('$.acoustic','$.visual','$.frames','$.motion','$.samples')"""
-        params = [s.ref.user, lo, stamp(s.at), lo]
+        # Keep external reading material out of automatic personal-history prompts.
+        where += " AND s.stream NOT IN (SELECT value FROM json_each(?))"
+        params = [s.ref.user, lo, stamp(s.at), lo, json.dumps(sorted(REFERENCES))]
         if "*" not in policy.read:
             allowed = json.dumps([policy.name, *policy.read])
             where += """ AND s.stream IN (SELECT value FROM json_each(?))

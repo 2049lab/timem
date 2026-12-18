@@ -8,7 +8,8 @@ import sqlite3
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
-from . import media
+from . import blocks, media
+from .inputs import TYPES
 from .model import Event, Ref, label
 
 SCHEMA = """
@@ -85,9 +86,12 @@ class Input:
         event: Event,
         kind: str,
         models: Mapping[str, media.Recognizer],
+        blobs: Mapping[str, bytes] | None = None,
     ) -> Event:
+        typed = event.ref.stream in TYPES and "blocks" in self.data
         if not (
-            self.digest is not None
+            (typed and blobs)
+            or self.digest is not None
             or self.want
             or (kind == "sensor" and (self.data.get("samples") or self.data.get("xyz")))
         ):
@@ -108,6 +112,10 @@ class Input:
                 )
             return result
 
+        if typed:
+            return replace(
+                event, data=blocks.enrich(self.data, blobs or {}, models, self.want, cached)
+            )
         content = None
         if self.digest is not None:
             content = db.execute(

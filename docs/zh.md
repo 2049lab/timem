@@ -267,6 +267,21 @@ with Memory(streams=streams) as m:
 
 ## 接入已有应用
 
+上游已经切好片段时，直接传一页 `m.ingest(host.segments(user))`。只有原件时，传 `m.ingest(host.items(user))`。同一批素材选一条路径。两者一起传入时，只索引获准的片段，按同版本原件的时间校准媒体毫秒偏移。
+
+```python
+from timem import Memory
+
+def read_page(host, user):
+    with Memory(user=user) as m:
+        m.ingest(host.segments(user, page_size=50))
+        return [(hit.text, m.locate(hit)) for hit in m.search()]
+```
+
+支持语音转写、AI 会话、笔记、参考文档、图片、录音、视频和文件。[八种输入格式](integrations.md)的 `kind/subtype` 直接作为流名。可从 `m.locate(hit)` 取回原件 ID、消息位置、文件编号、毫秒区间或 Blob ID。应用负责鉴权和翻页。上游已提供的识别结果会复用，缺少识别能力时保留待处理状态。参考文档与文件可检索，不能覆盖本人经历的当前状态。
+
+导入后保存返回的引用。每条消息和每个已切好的条目各有一个引用，其他原件按件返回。用 `revision=` 标识新修订，`observed_at=` 指定何时获知。片段重切后不再出现的条目需要显式删除。没有稳定定位时，片段序号与条目顺序也参与身份计算。可运行[跨流修订示例](../examples/observations.py)查看一张迟到的照片怎样改变之前的关联。
+
 需要独立可见、订正或删除的帧和片段各用一条 `Change`。让连接器为每份原件分配稳定的 `source` 和单调递增的 `revision`。会变的分组名放进 `data`，避免换组后丢失来源身份。整页导入成功后再推进上游游标。用 `to_json` 将概览、证据和定位信息交给界面，用户展开时再按引用取原件。
 
 ```python
@@ -289,6 +304,7 @@ with Memory(user="reader") as m:
 在[源码仓库](https://github.com/2049lab/timem)根目录运行示例。
 
 ```sh
+PYTHONPATH=src python examples/observations.py
 PYTHONPATH=src python examples/untagged.py
 PYTHONPATH=src python examples/story.py
 ```
