@@ -8,10 +8,11 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional
 
 from .model import Segment, instant, stamp
+from .processors import preview
 
 # Grammatical words and prompt scaffolding do not make good links between events.
 _STOP = frozenset(
@@ -237,12 +238,15 @@ def _bridge(left, right, overlap, first, second, frequency):
 
 def _exchange(db, where, params, row):
     """Only adjacent, non-overlapping turns in the same visible stream."""
-    if len(row["text"]) > 512 or row["status"] != "ready":
+    if row["status"] != "ready":
         return
     who = _speaker(row["text"])
-    if not who and not row["text"].rstrip().endswith(("?", "？")):
-        return
+    question = row["text"].rstrip().endswith(("?", "？"))
     for op, direction in (("<", "DESC"), (">", "ASC")):
+        # Any answer can recover its question. Only a question or short named
+        # turn can also lend weight to the next message.
+        if op == ">" and not (question or (who and len(row["text"]) <= 512)):
+            continue
         neighbor = db.execute(
             f"SELECT s.* FROM segments s WHERE {where} AND s.stream=? AND s.finish{op}?"
             f" ORDER BY s.finish {direction},s.source {direction},s.part {direction} LIMIT 1",
@@ -413,16 +417,6 @@ def rank(
         scores.update(additions)
         frontier = sorted(additions, key=priority, reverse=True)[:3]
 
-    if expand:
-        # A question and its reply often share little vocabulary. Let a short
-        # utterance lend context to its immediate neighbours, but never relay it.
-        support: Counter = Counter()
-        for k in sorted(scores, key=priority, reverse=True)[:16]:
-            for neighbor in _exchange(db, where, params, pool[k]):
-                support[remember(neighbor)] += scores[k] * 0.5
-        for k, v in support.items():
-            scores[k] = scores.get(k, 0.0) + v
-
     blended = False
     if similarity is not None:
         before_model = clipped
@@ -441,6 +435,17 @@ def rank(
             blended = _blend(scores, shortlist, similarity(query, texts))
         if not blended:
             clipped = before_model
+
+    if expand:
+        # Support follows the final ranking, including purely semantic hits.
+        # Accumulate before updating so a neighbour cannot relay its bonus.
+        support: Counter = Counter()
+        for k in sorted(scores, key=priority, reverse=True)[:16]:
+            for neighbor in _exchange(db, where, params, pool[k]):
+                support[remember(neighbor)] += scores[k] * 0.5
+        for k, v in support.items():
+            scores[k] = scores.get(k, 0.0) + v
+
     ordered = sorted(scores, key=priority, reverse=True)
     # When reports repeat, keep the latest and give the beginning a place near the top.
     if len(terms) == 1 and len(ordered) > 2 and direct_clipped and not blended:
@@ -473,21 +478,97 @@ def _sample(rows, limit):
     return [*anchors, *keep]
 
 
+# Preserve explicit labels exactly. A clock or a URI does not introduce a speaker.
+_LABEL = r"(?!\d{1,2}:\d\d)[\w .'-]{1,32}[:：](?!//)[^\S\n]*"
+_SENTENCE = re.compile(r"[^.!?。！？\n]+[.!?。！？]*")
+
+
+def _focus(text: str, terms: set[str], width: int) -> int:
+    """Prefer a whole matching sentence. Long sentences have overlapping windows."""
+    best = start = 0
+    for sentence in _SENTENCE.finditer(text):
+        lo = sentence.start()
+        # Find a whole word before sliding narrow windows across a long line.
+        # A product code can otherwise straddle every window boundary.
+        if len(terms) == 1 and len(sentence[0]) > width:
+            term = next(iter(terms))
+            if term.isascii():
+                match = re.search(rf"\b{re.escape(term)}\b", sentence[0], re.I)
+                if match:
+                    return lo + match.start() - max(0, width - len(term)) // 3
+        # A match at the end of a window should still leave room for what follows.
+        window = width if len(sentence[0]) <= width else max(2, width // 2)
+        while True:
+            hi = min(sentence.end(), lo + window)
+            hits = len(terms.intersection(_terms(text[lo:hi])))
+            if hits > best:
+                best = hits
+                spare = width - (hi - lo)
+                start = lo - spare // 3
+                if best == len(terms):
+                    return start
+            if hi == sentence.end():
+                break
+            lo += window // 2
+    return start
+
+
 def excerpt(body: str, terms: set[str], size: int) -> str:
-    """Keep the matched passage even when it is outside the opening preview."""
+    """Leave the speaker outside the clipped passage and out of its match score."""
     if len(body) <= size:
         return body
-    if size < 4:
+    label = re.match(_LABEL, body)
+    prefix = label[0] if label else ""
+    width = size - len(prefix) - 2
+    if width < 2:
         return body[: size - 1] + "…"
-    folded = body.casefold()
-    positions = [at for term in terms if (at := folded.find(term)) >= 0]
-    start = min(positions, default=0)
-    if start < size - 12:
-        return body[: size - 1] + "…"
-    start = max(0, min(start - size // 4, len(body) - size + 1))
-    if start + size - 1 >= len(body):
-        return "…" + body[start:]
-    return "…" + body[start : start + size - 2] + "…"
+    text = body[len(prefix) :]
+    focus = _focus(text, terms, width) if terms else 0
+    start = max(0, min(focus, len(text) - width - 1))
+    end = start + width + int(start == 0)
+    if end >= len(text) - 1:
+        end = len(text)
+    # Avoid visibly broken words when a nearby boundary is available.
+    if start and width >= 40 and text[start - 1].isalnum():
+        cut = re.match(r"\S{0,16}?(?:\s+|[。！？])", text[start:end])
+        if cut:
+            start += cut.end()
+    if end < len(text) and width >= 40 and text[end].isalnum():
+        cut = re.search(r"(?:\s|(?<=[。！？]))[^\s。！？]{1,16}$", text[start:end])
+        if cut:
+            end = start + cut.start()
+    passage = text[start:end].strip()
+    return prefix + ("…" if start else "") + passage + ("…" if end < len(text) else "")
+
+
+def _sizes(lengths: list[int], budget: int, separator: int) -> list[int]:
+    """Reserve a readable excerpt in rank order. Share unused space among long items."""
+    used = 0
+    n = 0
+    for length in lengths:
+        used += min(length, 64) + (separator if n else 0)
+        if n and used > budget:
+            break
+        n += 1
+    sizes = [0] * n
+    remaining = budget - (n - 1) * separator
+    for pos, i in enumerate(sorted(range(n), key=lengths.__getitem__)):
+        sizes[i] = min(lengths[i], remaining // (n - pos))
+        remaining -= sizes[i]
+    return sizes
+
+
+def _passage(turns: list[str], terms: set[str], size: int) -> str:
+    """Clip each voice separately so an ellipsis never transfers a quote to another speaker."""
+    if len(turns) == 1:
+        return excerpt(turns[0], terms, size)
+    if sum(map(len, turns)) + 3 * (len(turns) - 1) <= size:
+        return " · ".join(turns)
+    order = list(range(len(turns)))
+    if terms:
+        order.sort(key=lambda i: len(terms.intersection(_terms(turns[i]))), reverse=True)
+    sizes = _sizes([len(turns[i]) for i in order], size, 3)
+    return " · ".join(excerpt(turns[i], terms, n) for i, n in sorted(zip(order, sizes)))
 
 
 def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
@@ -495,44 +576,46 @@ def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
     if not rows:
         return "", False
     terms = set(tokens(query)[:24])
-    newest = max(s.end for s in rows)
-    lines: list[tuple[datetime, int, str]] = []
+    parts = []
+    lengths = []
     short = False
-    remaining = budget
-    for i, s in enumerate(rows):
-        if remaining <= 0:
-            short = True
-            break
-        body = s.text
-        if s.points and terms:
-
-            def overlap(text):
-                return len(terms.intersection(tokens(text)))
-
-            point = max(s.points, key=lambda p: overlap(p.text))
-            if overlap(point.text) > overlap(body):
-                body = point.text
-                short = True
-        age = (newest - s.end).days
-        cap = 320 if age < 2 else 160 if age < 30 else 96
+    for s in rows:
         prefix = s.at.strftime("%Y-%m-%d %H:%M  ")
         if s.status != "ready":
             prefix += f"[{s.status}] "
-        if remaining <= len(prefix) + 8:
-            if lines:
-                short = True
-                break
+        if budget <= len(prefix) + 8:
             prefix = ""
-        # Reserve space for at least one other source when a long recent note
-        # would otherwise fill the whole prompt.
-        available = (
-            remaining // 2 if not lines and len(rows) > 1 and remaining >= 96 else remaining
-        )
-        size = min(cap, available - len(prefix))
-        if len(body) > size:
-            short = True
-            body = excerpt(body, terms, size)
-        line = prefix + body
-        lines.append((s.at, i, line))
-        remaining -= len(line) + 1
-    return "\n".join(line for _, _, line in sorted(lines)), short
+        bodies = [(s.text, True)]
+        if s.points and s.locator in ("$.messages", "$.chunks"):
+            # Respect a custom processor's own summary.
+            if s.text == preview(s.points):
+                # Only free-form text can contain multiple speakers. Nested labels
+                # in a structured message may be quotations by its author.
+                bodies = [
+                    (p.text, bool(re.fullmatch(r"\$\.\w+\[\d+\]", p.locator))) for p in s.points
+                ]
+        elif s.points and terms:
+
+            def overlap(text):
+                return len(terms.intersection(_terms(text)))
+
+            point = max(s.points, key=lambda p: overlap(p.text))
+            if overlap(point.text) > overlap(s.text):
+                bodies = [(point.text, False)]
+                short = True
+        turns = [
+            line
+            for body, freeform in bodies
+            for line in (re.split(rf"(?:\n| · )(?={_LABEL})", body) if freeform else [body])
+            if line.strip()
+        ] or ["…"]
+        parts.append((s.at, prefix, turns))
+        lengths.append(len(prefix) + sum(map(len, turns)) + 3 * (len(turns) - 1))
+
+    sizes = _sizes(lengths, budget, 1)
+    lines = []
+    for i, size in enumerate(sizes):
+        at, prefix, turns = parts[i]
+        line = prefix + _passage(turns, terms, size - len(prefix))
+        lines.append((at, i, line))
+    return "\n".join(line for _, _, line in sorted(lines)), short or sizes != lengths

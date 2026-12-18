@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from statistics import fmean
 from typing import Any
 
@@ -89,6 +89,21 @@ def _fragments(item: dict[str, Any] | str, path: str) -> Iterator[tuple[object, 
         yield None, location, location
 
 
+def preview(points: Sequence[Point]) -> str:
+    # Keep the opening and the latest signal of each kind in the preview.
+    selected = {point.stage: i for i, point in enumerate(points)}
+    return " · ".join(
+        (
+            ""
+            if points[i].stage == "unknown"
+            or points[i].text.startswith(("user: ", "assistant: ", "tool: "))
+            else f"{points[i].stage}: "
+        )
+        + points[i].text[:100]
+        for i in sorted({0, *selected.values()})
+    )
+
+
 def _parts(event: Event, stream: Stream, key: str) -> list[Finding]:
     groups: dict[tuple[str | None, int], list[Point]] = defaultdict(list)
     missing = []
@@ -124,19 +139,7 @@ def _parts(event: Event, stream: Stream, key: str) -> list[Finding]:
 
     result = []
     for (topic, _), points in groups.items():
-        # Keep the opening and the latest signal of each kind in the preview.
-        selected = {point.stage: i for i, point in enumerate(points)}
-        preview = " · ".join(
-            (
-                ""
-                if points[i].stage == "unknown"
-                or points[i].text.startswith(("user: ", "assistant: ", "tool: "))
-                else f"{points[i].stage}: "
-            )
-            + points[i].text[:100]
-            for i in sorted({0, *selected.values()})
-        )
-        result.append(Finding(preview, topic, f"$.{key}", tuple(points)))
+        result.append(Finding(preview(points), topic, f"$.{key}", tuple(points)))
     return result + missing
 
 

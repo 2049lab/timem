@@ -13,6 +13,8 @@ The first three protocols are specific to these experiments. They have different
 
 For retrieval on public datasets, see [LongMemEval-S and LoCoMo](public.md). The local checks below use fictional records to test source selection, revisions and replay. They run without downloads or model calls.
 
+For end-to-end QA, the [conversation reader](reader.md) shows how to keep the reply with its question and inspect exactly what a downstream model sees.
+
 ## Finding evidence without tags
 
 Can a question about a bicycle library lead back to the photo of a repair schedule, even when the caption never mentions the library? The [untagged check](../benchmarks/untagged.py) asks for the exact source revisions that connect the two.
