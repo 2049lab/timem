@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TiMem · 记忆时间线</title>
+<style>
+:root{--blue:#3458ff;--ink:#181920;--rule:#d6d9e2;--soft:#f3f5ff;--muted:#686e7b;--left:clamp(146px,12vw,185px);--head:clamp(62px,7.4vh,76px);--bar:clamp(68px,9vh,92px);--pad:clamp(16px,1.65vw,26px)}
+*{box-sizing:border-box}
+body{margin:0;font:clamp(14px,1.12vw,17px)/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff}
+button,input,select{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer;text-align:inherit}button:hover{color:var(--blue)}button:disabled{cursor:default;color:#aaa}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #8c9eff;outline-offset:2px}
+svg{display:block;flex:none;width:1.3em;height:1.3em;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
+header,nav,.flex,.group,.filter,.tools,.view,.key,.brand,.when,.link,.label{display:flex;align-items:center}
+header,nav{padding:0 var(--pad);height:var(--head);gap:clamp(12px,1.8vw,28px);border-bottom:1px solid #c6cbd6}
+.brand{font-size:clamp(21px,2vw,30px);font-weight:720;letter-spacing:-.02em;gap:12px}
+.mark{width:1em;height:.81em;display:grid;align-content:space-between}
+.mark i{height:.145em;border-radius:6px;background:var(--blue)}.mark i:nth-child(2){width:79%}.mark i:last-child{width:54%}
+header h1{margin:0;font-size:1.48em;line-height:1.1;font-weight:600;padding-left:var(--pad);border-left:1px solid #343741}
+.filter{margin-left:auto;width:clamp(220px,22vw,340px);padding:0 .7em;color:#797f8c;gap:.6em;height:2.55em;border:1px solid #bdc3cf;background:#fcfcfd;border-radius:9px}
+.filter input{border:none;min-width:0;width:100%;background:none;color:var(--ink);outline:none}.filter:focus-within{border-color:var(--blue)}
+#zone{font-size:1.05em;font-variant-numeric:tabular-nums}
+nav{height:var(--bar);gap:1.5em}
+#range{font-size:clamp(18px,1.8vw,28px);font-weight:670;letter-spacing:.01em;max-width:50%;border:0;background:white;cursor:pointer}
+.group{margin-left:auto;gap:8px}.line{height:1.45em;width:1px;background:#c0c5d0}
+.tools button,.view,.fit{border:1px solid #cbd0d9;border-radius:9px;min-height:2.55em;justify-content:center;font-weight:540;background:white;box-shadow:0 1px 2px #1b253709}
+.tools{gap:7px}.tools button{width:2.65em;display:grid;place-items:center}
+.tools button:hover:not(:disabled),.view:hover,.fit:hover{background:var(--soft)}
+.view{padding:0 1.25em;gap:.62em;font-size:1.08em;min-width:7.6em}
+.view:first-child{border-radius:9px 0 0 9px}.view:last-child{border-radius:0 9px 9px 0;margin-left:-1px}
+.view[aria-pressed=true]{color:var(--blue);background:#e6eaff;border-color:#b5c1ff;z-index:1}
+.fit{padding:0 1.1em}.group .line{margin:0 .85em}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,28.35vw,445px);height:calc(100dvh - var(--head) - var(--bar))}
+section{min-width:0;min-height:0;display:flex;flex-direction:column}
+#scroll{overflow:auto;flex:1;position:relative;overscroll-behavior:contain;scrollbar-width:thin}
+#map{position:relative;display:grid;min-height:100%;isolation:isolate}
+#map .axis{background:white;position:sticky;top:0;z-index:5;display:grid;place-items:center;font-size:1.12em;font-weight:550;white-space:nowrap;border-bottom:1px solid var(--rule)}
+#map .corner{left:0;z-index:6}
+.row{grid-column:1/-1;border-bottom:1px solid var(--rule);z-index:-2;margin-left:14px;margin-right:12px}
+.row.derived,.lane.derived{background:#edf0ff;border-bottom-color:transparent}
+.lane{display:flex;align-items:center;gap:1em;padding:0 12px 0 1.6em;position:sticky;left:0;z-index:4;background:white;border-bottom:1px solid var(--rule);margin-left:12px;min-width:0}
+.lane>svg{width:1.7em;height:1.7em}
+.lane b,.lane small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane b{font-size:1.23em;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.lane small{color:var(--muted);margin-top:.24em;font-size:.94em}.lane span{min-width:0}
+.lane[aria-pressed=true]{color:var(--blue)}
+.cell{display:flex;align-items:center;padding-left:clamp(8px,1vw,18px);border-left:1px dashed #cdd2dd;position:relative;min-width:0}
+.event{display:flex;align-items:center;gap:.58em;width:100%;min-width:0;position:relative;z-index:2;padding:8px 4px 8px 0;line-height:1.45}
+.dot{display:inline-block;flex:none;width:.82em;height:.82em;border-radius:100%;background:var(--color,#a9afbb);box-shadow:0 0 0 3px white;position:relative}
+.event[aria-pressed=true] .dot{background:var(--blue);box-shadow:0 0 0 6px white,0 0 0 7px #829aff,0 0 0 10px #4565ff12}
+.event[aria-pressed=true]{color:var(--blue)}
+.event .copy{min-width:0;background:#ffffffed;padding:2px 1px;border-radius:4px}
+.event.derived .copy{background:#edf0ffed}
+.event b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.97em;font-weight:610}
+.event small,.when,.link time{font-size:.89em;display:block;font-variant-numeric:tabular-nums;color:#444b58;white-space:nowrap}
+.event small{font-size:.85em}.event small em{font-style:normal;margin-left:5px;color:var(--blue)}
+.event.dim .dot{background:#b4b8c2}.event.dim b{color:#5b616d;font-weight:400}
+.event:hover b,.link:hover b{color:var(--blue);text-decoration:underline}
+.wires{position:absolute;top:0;left:0;z-index:1;width:100%;height:100%;pointer-events:none;stroke:var(--blue);stroke-width:1.5}
+.key{min-height:clamp(52px,7vh,74px);padding:0 var(--pad);gap:2em;font-size:.97em;border-top:1px solid var(--rule)}
+.key span{display:flex;align-items:center;gap:12px;white-space:nowrap}.key i{width:42px;border-top:2px solid var(--blue)}.key span:nth-child(2) i{border-top-style:dashed}
+#summary{margin-left:auto;font-size:.91em;color:var(--muted)}
+aside{border-left:1px solid #c6cbd6;padding:18px var(--pad) 35px;overflow:auto;scrollbar-width:thin}
+h2,h3,h4,p{margin:0}h2{font-size:1.46em;margin-bottom:.85em}h3{font-size:1.85em;margin:.48em 0 .28em;line-height:1.26;overflow-wrap:anywhere}
+.when{display:flex;gap:.7em;font-size:.99em;color:#343a47;flex-wrap:wrap}.when svg{color:var(--blue)}.when time{font-size:.91em;padding-left:.82em;border-left:1px solid #b8beca;line-height:1}
+.quote{font-size:1.13em;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto}
+aside h4{font-size:1.25em;border-top:1px solid #c6cbd6;margin:1.22em 0 .44em;padding-top:.72em}
+.link{position:relative;width:100%;padding:.48em .1em .48em 2.6em;line-height:1.35;color:var(--blue);gap:.4em}
+.link>span{min-width:0;flex:1}.link b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1em}
+.link:before{content:"";position:absolute;left:.83em;top:1.1em;height:100%;border-left:1px solid #a4afc8}
+.link:last-child:before{display:none}
+.link:after{content:"";position:absolute;top:1em;left:.48em;width:.58em;height:.58em;border:1.8px solid var(--blue);background:white;border-radius:50%}
+.link time{font-size:.84em}.link svg{height:1.05em}.link time small{margin-left:.6em;color:var(--muted)}
+.link.current{background:var(--soft);border-radius:8px}
+details{margin:.9em 0}summary{cursor:pointer;color:var(--blue)}
+.raw,code{overflow-wrap:anywhere;white-space:pre-wrap;display:block;font-size:.91em;margin:.46em 0}
+.meta{color:var(--muted);font-size:.89em;line-height:1.7}
+.blank{position:absolute;inset:0;display:grid;place-items:center;padding:30px;color:var(--muted)}
+#map.graph{display:flex;align-items:center;justify-content:space-around;gap:55px;padding:36px;min-width:695px;background:radial-gradient(#dfe2ea .8px,transparent 1px) 0 0/18px 18px}
+.stack{display:flex;flex-direction:column;justify-content:center;gap:22px;flex:1;min-width:0;max-width:252px}
+.tile{position:relative;z-index:2;background:#fff;border:1px solid #cfd5e0;border-radius:10px;padding:14px 16px;box-shadow:0 4px 12px #1e38830a;word-break:break-word}
+.tile[aria-pressed=true]{background:var(--blue);color:white;border-color:var(--blue)}
+.tile small{font-size:.81em;display:block;opacity:.82}.tile b{display:block;margin:.38em 0 .18em;font-size:1.09em}
+.tile:hover{border-color:var(--blue)}.tile[aria-pressed=true]:hover{color:white}
+@media (max-width:1100px){.lane{gap:.62em;padding-left:11px}nav{gap:.92em}.view{min-width:0;padding:0 .85em}}
+@media (max-width:850px){main{display:block;height:auto}#scroll{flex:1;min-height:0}section{height:min(72dvh,650px);min-height:430px}aside{border-left:0;border-top:1px solid var(--rule);padding-bottom:50px}.quote{max-height:none}.group .line,nav>.line{display:none}.view{padding:0 .7em}.filter{width:180px}.key{gap:16px}#summary{font-size:.8em}}
+@media(max-width:600px){:root{--pad:13px;--left:96px;--head:55px;--bar:96px}nav{flex-wrap:wrap;justify-content:space-between;gap:6px;padding:7px var(--pad)}#range{order:-2;max-width:73%;font-size:17px}#zone{font-size:12px}header{gap:9px;flex-wrap:wrap}header h1{display:none}.brand{font-size:20px;gap:6px}.filter{flex:1;width:auto;min-width:70px;height:32px}.group{margin:0;width:100%;justify-content:flex-end}.flex{position:absolute;margin-top:44px}.view{font-size:13px;min-height:34px;padding:0 6px;gap:4px}.tools button{width:32px;min-height:33px}.fit{min-height:33px;padding:0 9px}.lane{margin-left:0;padding-left:10px;gap:6px}.lane b{font-size:14px}.lane small{font-size:12px}.lane>svg{width:16px;height:16px}.key{font-size:12px;height:42px;min-height:42px;gap:12px}.key i{width:22px}.key span{gap:5px}#summary{font-size:11px}#map.graph{min-width:630px}section{height:58dvh;min-height:390px}}
+#range:disabled{opacity:1;color:var(--ink);cursor:default;appearance:none}
+#map .axis small{font-weight:400;font-size:.72em}
+.lane{padding-left:1em;gap:.7em}
+.event[aria-pressed=true] .dot{margin-right:3px}
+.link time{display:flex;flex-wrap:wrap;gap:0 .45em;white-space:normal}
+.link time small{margin-left:0}
+@media(max-width:600px){.lane{padding:0 4px 0 6px;gap:5px}}
+</style>
+</head>
+<body>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>TiMem</div><h1>记忆时间线</h1>
+<label class="filter" id="filter"><input id="search" type="search" aria-label="搜索记忆" placeholder="搜索记忆"></label><button id="zone" title="切换本地时间与 UTC"></button></header>
+<nav aria-label="视图工具"><select id="range" aria-label="选择月份"></select><span class="line"></span>
+<div class="flex"><button id="time" class="view">时间线</button><button id="graph" class="view">关联图</button></div>
+<div class="group"><div class="tools"><button id="out" aria-label="缩小"></button><button id="in" aria-label="放大"></button></div><span class="line"></span><button id="fit" class="fit">全览</button></div></nav>
+<main><section><div id="scroll"><div id="map"></div></div>
+<div class="key"><span><i></i>引用证据</span><span><i></i>同一主线</span><small id="summary"></small></div></section>
+<aside id="panel" aria-label="证据与关联"></aside></main>
+<script id="snapshot" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data=JSON.parse($("snapshot").textContent), nodes=data.nodes;
+const all=new Map(nodes.map(n=>[n.id,n])), map=$("map"), panel=$("panel"), scroll=$("scroll");
+const icons={
+ search:"M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
+ time:"M2 15l6-6 7 6 7-7M3.5 15a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M9.5 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M16.5 15a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+ graph:"M9 14l5-7M10 16l8 2M9 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M22 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+ out:"M5 12h14",in:"M5 12h14M12 5v14",right:"M9 5l7 7-7 7",
+ chat:"M5 17Q2 15 2 11C2 1 22 1 22 11Q22 20 10 19L4 21Z",
+ image:"M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM4 17l5-5 3 3 4-5 5 6M8 8h.1",
+ audio:"M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6",
+ sensor:"M17 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M4 11l4-4 5 1 4 4 4-3M13 8l-4 6 6 3-2 5M9 14l-2 4-5 2",
+ join:"M2 7l10-5 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5",
+ doc:"M5 3h10l4 4v14H5ZM14 3v5h5M9 12h6M9 16h5"
+};
+const NS="http://www.w3.org/2000/svg";
+function svg(tag,attrs){const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e}
+function icon(name){const s=svg("svg",{viewBox:"0 0 24 24","aria-hidden":true});s.append(svg("path",{d:icons[name]}));return s}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function button(cls,handler){const b=el("button",cls);b.onclick=handler;return b}
+for(const k of ["time","graph","out","in","search"])$(k==="search"?"filter":k).prepend(icon(k));
+const streams=[...new Set(nodes.map(n=>n.stream))];
+const joined=new Set(nodes.filter(n=>n.basis.some(id=>all.get(id)?.stream!==n.stream)).map(n=>n.stream));
+function type(s){
+ if(joined.has(s))return "join";
+ if(/对话|聊天|消息|chat|dialog|messag/i.test(s))return "chat";
+ if(/照片|图片|图像|photo|image|video/i.test(s))return "image";
+ if(/转写|录音|声音|音频|audio|voice|transcript|meeting/i.test(s))return "audio";
+ if(/运动|传感|sensor|activity|imu/i.test(s))return "sensor";
+ return "doc"
+}
+const order=["chat","image","audio","sensor","doc","join"];
+streams.sort((a,b)=>order.indexOf(type(a))-order.indexOf(type(b)));
+const color=s=>({chat:"#4264fd",image:"#24a897",audio:"#eea034",sensor:"#1f9c93",doc:"#9067ce",join:"#3458ff"}[type(s)]);
+const phase={continued:"延续",started:"开始",changed:"变化",pending:"待处理",uncertain:"待确认"};
+const day=86400000;
+let local=true,mode="time",zoom=0,month="",lane="",sel=nodes.findLast(n=>n.basis.length)||nodes.at(-1);
+let visible=[],group=[],wires=[],boxes=new Map(),clock=value=>new Date(value);
+const pad=x=>String(x).padStart(2,"0");
+function tick(value){
+ const d=clock(value);
+ return d.getTime()-(local?d.getTimezoneOffset()*60000:0)
+}
+const iso=v=>new Date(v).toISOString(),date=v=>iso(tick(v)).slice(0,16).replace("T"," ");
+const hour=n=>date(n.at).slice(11),stamp=n=>date(n.at);
+const raw=n=>n.text.replace(/^(trigger|unknown|feedback|action|open|section): /,"");
+const title=n=>raw(n).split(/ · |[。！？\n]/)[0].trim().slice(0,32)||n.stream;
+function initDates(){
+ const offsets=new Date(sel?.at||data.asOf).getTimezoneOffset();
+ $("zone").textContent=local?"UTC"+(offsets>0?"−":"+")+pad(Math.floor(Math.abs(offsets)/60))+":"+pad(Math.abs(offsets)%60):"UTC+00:00";
+ const months=[...new Set(nodes.map(n=>stamp(n).slice(0,7)))];
+ const label=m=>m.slice(0,4)+" 年 "+Number(m.slice(-2))+" 月";
+ const caption=!months.length?"暂无记录":months.length===1?label(months[0]):label(months[0])+" — "+label(months.at(-1));
+ $("range").replaceChildren(new Option(caption,""));
+ if(months.length>1)for(const m of months)$("range").add(new Option(label(m),m));
+ $("range").value=month;$("range").disabled=months.length<2;
+}
+function detailLink(n,relation){
+ const b=button("link"+(sel===n?" current":""),()=>choose(n,true));
+ const text=el("span"),t=el("time","",stamp(n));t.append(el("small","",relation));
+ t.querySelector("small").textContent=relation==="引用证据"?n.stream:relation;
+ text.append(t,el("b","",title(n)));b.title=n.text;b.append(text,icon("right"));return b
+}
+function related(n){
+ return nodes.filter(t=>t!==n&&(n.basis.includes(t.id)||t.basis.includes(n.id)||t.memory===n.memory))
+}
+function relation(n,t){return n.basis.includes(t.id)?"引用证据":t.basis.includes(n.id)?"引用了此条":n.episode===t.episode?"同一经历":"同一主线"}
+function list(title,items,role){
+ if(!items.length)return;
+ const box=el("div");panel.append(el("h4","",title),box);
+ for(const n of items)box.append(detailLink(n,role(n)))
+}
+function showPanel(){
+ panel.replaceChildren();panel.scrollTop=0;
+ if(!sel){panel.append(el("h2","",nodes.length?"未找到记录":"暂无记录"));return}
+ if(lane){
+  const items=visible.filter(t=>t.stream===lane);
+  const parents=[...new Set(items.flatMap(t=>t.basis.map(id=>all.get(id).stream)).filter(s=>s!==lane))];
+  panel.append(el("h2","",lane),el("p","meta",items.length+" 条记录 · "+new Set(items.map(n=>n.memory)).size+" 条主线"));
+  if(parents.length)panel.append(el("p","meta","综合自 "+parents.join("、")));
+  const highlights=items.filter(n=>n.highlight);
+  list("主线摘要",highlights,n=>phase[n.phase]||n.status);
+  list("其余记录",items.filter(n=>!n.highlight),n=>phase[n.phase]||n.status);
+  return
+ }
+ const n=sel;
+ panel.append(el("h2","",n.basis.length?"关联详情":"记录详情"));
+ const label=el("div","when");label.append(icon(type(n.stream)),el("span","",n.stream),el("time","",stamp(n)));
+ const text=raw(n),heading=title(n),body=text.startsWith(heading+" · ")?text.slice(heading.length+3):text;
+ panel.append(label,el("h3","",heading));
+ if(body!==heading)panel.append(el("p","quote",n.basis.length?body:"“"+body+"”"));
+ panel.append(el("p","meta",[phase[n.phase],n.highlight?"主线摘要":null,n.status!=="ready"&&phase[n.phase]!==phase[n.status]?phase[n.status]:null].filter(Boolean).join(" · ")));
+
+ const refs=related(n);
+ list("引用证据",refs.filter(t=>n.basis.includes(t.id)),t=>"引用证据");
+ list("引用了这条记录",refs.filter(t=>t.basis.includes(n.id)),t=>t.stream);
+ if(group.length>1)list("这段时间的其他记录",group.filter(t=>t!==n),t=>t.stream);
+ list("同一经历",refs.filter(t=>relation(n,t)==="同一经历"),t=>t.stream);
+ list("同一主线",refs.filter(t=>relation(n,t)==="同一主线"),t=>t.stream+" · "+phase[t.phase]);
+ if(n.missing)panel.append(el("p","meta",n.missing+" 条引用在快照范围之外"));
+ panel.append(el("h4","","证据位置"),el("code","",n.source+" · v"+n.version+" · "+n.locator));
+ const d=el("details");d.append(el("summary","","查看原文与时间"));
+ d.append(el("p","meta","发生于 "+stamp(n)+(n.end!==n.at?" — "+date(n.end):"")));
+ if(n.observed)d.append(el("p","meta","入库于 "+date(n.observed)));
+ d.append(el("p","raw",n.text));
+ for(const p of n.points){d.append(el("code","",p.locator+" · "+p.stage),el("p","raw",p.text))}
+ panel.append(d)
+}
+function choose(n,focus=false){
+ if(!visible.includes(n)){month="";$("search").value="";initDates()}
+ sel=n;group=[];lane="";render();
+ if(focus||mode==="graph")center();
+ if(mode==="time"&&innerWidth<=850)panel.scrollIntoView({block:"start"})
+}
+function center(){const b=boxes.get(sel?.id);if(!b)return;
+ const r=b.getBoundingClientRect(),s=scroll.getBoundingClientRect();
+ scroll.scrollLeft+=(r.left+r.right-s.left-s.right)/2-(mode==="time"?map.querySelector(".lane")?.offsetWidth/2||0:0);
+ scroll.scrollTop+=(r.top+r.bottom-s.top-s.bottom)/2
+}
+function connect(a,b,kind){if(a&&b&&a!==b)wires.push([a,b,kind])}
+function draw(){
+ const w=map.clientWidth,h=map.clientHeight;
+ map.querySelector(".wires")?.remove();
+ const g=svg("svg",{class:"wires",viewBox:"0 0 "+w+" "+h,"aria-hidden":true});
+ const marker=svg("marker",{id:"arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});
+ marker.append(svg("path",{d:"M0 0L10 5L0 10Z",fill:"#3458ff",stroke:"none"}));g.append(marker);
+ const b=map.getBoundingClientRect();
+ const pos=e=>{const a=e.getBoundingClientRect();return [a.x+a.width/2-b.x,a.y+a.height/2-b.y,a.width/2]};
+ for(const [a,c,k] of wires){
+  let [x,y,r]=pos(a),[u,v,q]=pos(c);
+  const graph=mode==="graph",d=graph?0:11;
+  let path;
+  if(graph){const sign=x<u?1:-1;x+=r*sign;u-=q*sign;const m=(x+u)/2;path="M"+x+" "+y+" C"+m+" "+y+" "+m+" "+v+" "+u+" "+v}
+  else if(Math.abs(v-y)<1){path="M"+x+" "+(y+d)+" C"+x+" "+(y+58)+" "+u+" "+(v+58)+" "+u+" "+(v+d)}
+  else{const sign=v>y?1:-1,shift=Math.abs(u-x)<28?-Math.min(50,Math.abs(y-v)*.12,Math.max(0,x-map.querySelector(".lane").offsetWidth-4)):0;
+    path="M"+x+" "+(y+d*sign)+" C"+(x+shift)+" "+(y*.3+v*.7)+" "+(u+shift)+" "+(y*.7+v*.3)+" "+u+" "+(v-d*sign)}
+  g.append(svg("path",{d:path,opacity:k ? .67 : .95,"stroke-dasharray":k?"5 7":"none","marker-end":k?"none":"url(#arrow)"}))
+ }
+ map.append(g)
+}
+function timeline(){
+ const start=Math.floor(tick(visible[0].at)/day)*day,stop=(Math.floor(tick(visible.at(-1).at)/day)+1)*day;
+ const span=stop-start,base=span===day?day/6:Math.ceil(span/day/7)*day;
+ const scale=base*Math.pow(2,-zoom),step=scale>=day?Math.ceil(scale/day)*day:Math.max(3600000,day/Math.pow(2,Math.ceil(Math.log2(day/scale))));
+ const slots=Math.ceil(span/step);
+ const bucket=n=>Math.min(slots-1,Math.floor((tick(n.at)-start)/step));
+ const lanes=streams.filter(s=>visible.some(n=>n.stream===s));
+ const minCol=innerWidth<850?126:116;
+ map.style.width="max(100%, calc(var(--left) + "+(slots*minCol+10)+"px))";
+ map.style.gridTemplateColumns="var(--left) repeat("+slots+",minmax(0,1fr)) 10px";
+ map.style.gridTemplateRows="clamp(54px,9vh,96px) repeat("+lanes.length+",minmax(88px,1fr))";
+ function place(e,i,j){e.style.gridColumn=i;e.style.gridRow=j;map.append(e);return e}
+ place(el("div","corner axis"),1,1);
+ for(let i=0;i<slots;i++){
+  const a=iso(start+step*i),b=iso(Math.min(stop,start+step*(i+1))-1);
+  const date=a.slice(5,10).replace("-","/").replace(/^0/,"");
+  const label=step<day?date+" "+a.slice(11,16):date;
+  const header=place(el("div","axis",label),i+2,1);
+  header.title=a.slice(0,16)+" — "+b.slice(0,16);
+  if(step>day)header.append(el("small","meta","至 "+b.slice(5,10).replace("-","/")));
+ }
+ const relatedIds=new Set(related(sel).map(n=>n.id));
+ for(const [j,s] of lanes.entries()){
+  const events=visible.filter(n=>n.stream===s),extra=joined.has(s)?" derived":"";
+  const band=el("div","row"+extra);band.style.gridRow=j+2;map.append(band);
+  const head=button("lane"+extra,()=>{lane=lane===s?"":s;group=[];render();if(lane&&innerWidth<=850)panel.scrollIntoView({block:"start"})});
+  head.setAttribute("aria-pressed",lane===s);head.title=s+" · 查看流内记录";
+  const info=el("span");info.append(el("b","",s),el("small","",events.length+" 条记录"));
+  head.append(icon(type(s)),info);place(head,1,j+2);
+  for(let i=0;i<slots;i++){
+   const eventsHere=events.filter(n=>bucket(n)===i);
+   const cell=place(el("div","cell"),i+2,j+2);
+   if(!eventsHere.length)continue;
+   const pick=eventsHere.includes(sel)?sel:eventsHere.find(n=>sel.basis.includes(n.id)||n.basis.includes(sel.id))||eventsHere.find(n=>n.memory===sel.memory)||eventsHere.at(-1);
+   if(sel===pick)group=eventsHere;
+   const active=sel===pick,lit=lane?s===lane:active||relatedIds.has(pick.id);
+   const b=button("event"+extra+(lit?"":" dim"),()=>choose(pick));
+   b.setAttribute("aria-pressed",active);b.setAttribute("aria-label",s+" "+stamp(pick)+" "+pick.text);b.title=pick.text;
+   const dot=el("i","dot");dot.style.setProperty("--color",color(s));
+   const copy=el("span","copy"),clock=el("small","",hour(pick));
+   if(eventsHere.length>1)clock.append(el("em","","+"+(eventsHere.length-1)));
+   copy.append(clock,el("b","",title(pick)));b.append(dot,copy);cell.append(b);
+   boxes.set(pick.id,dot);
+  }
+ }
+ const leads=new Map();
+ for(const n of visible)if(n.memory===sel.memory&&boxes.has(n.id)){
+  const last=leads.get(n.episode);
+  if(!last||n===sel||(last!==sel&&n.basis.length>last.basis.length))leads.set(n.episode,n)
+ }
+ const thread=[...leads.values()];
+ for(let i=1;i<thread.length;i++){
+  const a=thread[i-1],b=thread[i];
+  if(a.episode!==b.episode&&!b.basis.includes(a.id))connect(boxes.get(a.id),boxes.get(b.id),true)
+ }
+ for(const n of visible)if(n===sel||n.memory===sel.memory||n.basis.includes(sel.id)){
+  for(const id of n.basis)connect(boxes.get(id),boxes.get(n.id),false)
+ }
+ $("out").disabled=slots<=1;$("in").disabled=step<=3600000||slots>=90;
+}
+function graph(){
+ map.className="graph";
+ const prev=el("div","stack"),active=el("div","stack"),next=el("div","stack");map.append(prev,active,next);
+ function tile(n,rel){
+  const b=button("tile",()=>choose(n,true));b.title=n.text;b.setAttribute("aria-pressed",n===sel);
+  b.append(el("small","",stamp(n)),el("b","",title(n)),el("small","",n.stream+" · "+rel));boxes.set(n.id,b);return b
+ }
+ const middle=tile(sel,"当前节点");active.append(middle);
+ for(const t of related(sel)){
+  const earlier=t.at<sel.at||(t.at===sel.at&&nodes.indexOf(t)<nodes.indexOf(sel));
+  const r=relation(sel,t),direct=sel.basis.includes(t.id)||t.basis.includes(sel.id);
+  const left=direct?sel.basis.includes(t.id):earlier;
+  const b=tile(t,r);b.dataset.direct=String(direct);(left?prev:next).append(b);
+  connect(left?b:middle,left?middle:b,!direct)
+ }
+ // Keep citations near the focused tile even on a long history.
+ for(const stack of [prev,next]){
+  const direct=[...stack.children].filter(e=>e.dataset.direct==="true");
+  const rest=[...stack.children].filter(e=>e.dataset.direct==="false");
+  const half=Math.floor(rest.length/2);
+  stack.replaceChildren(...rest.slice(0,half),...direct,...rest.slice(half))
+ }
+ if(!wires.length)active.append(el("div","meta","该节点在当前快照内暂无关联记录。"));
+ $("out").disabled=$("in").disabled=true;
+}
+function render(){
+ const q=$("search").value.toLocaleLowerCase().trim();
+ visible=nodes.filter(n=>stamp(n).startsWith(month)&&(!q||[n.stream,n.text,n.source,...n.points.map(p=>p.text)].join(" ").toLocaleLowerCase().includes(q)));
+ if(!visible.includes(sel))sel=visible.findLast(n=>n.basis.length)||visible.at(-1);
+ for(const k of ["time","graph"])$(k).setAttribute("aria-pressed",mode===k);
+ $("summary").textContent=visible.length+" / "+nodes.length+" 条"+(data.truncated?" · 部分快照":"");
+ map.replaceChildren();map.removeAttribute("style");map.className="";wires=[];boxes.clear();
+ if(!visible.length){map.append(el("p","blank",nodes.length?"没有匹配的记录":"这个时间点还没有记录。"));$("in").disabled=$("out").disabled=true}
+ else if(mode==="graph")graph();else timeline();
+ showPanel();draw()
+}
+function reset(){group=[];lane="";zoom=0;render();scroll.scrollTo(0,0)}
+$("range").onchange=e=>{month=e.target.value;reset()};
+$("search").oninput=reset;
+$("zone").onclick=()=>{local=!local;month="";initDates();reset()};
+$("fit").onclick=()=>{mode="time";month="";$("search").value="";initDates();reset()};
+for(const k of ["time","graph"])$(k).onclick=()=>{mode=k;lane="";group=[];render();center()};
+for(const k of ["out","in"])$(k).onclick=()=>{zoom+=k==="in"?1:-1;render();center()};
+window.addEventListener("resize",()=>{render();center()});
+initDates();render();
+requestAnimationFrame(center);
+</script>
+</body>
+</html>

@@ -33,7 +33,7 @@ where = ["src"]
 include = ["timem", "timem.*"]
 
 [tool.setuptools.package-data]
-timem = ["py.typed"]
+timem = ["py.typed", "viewer.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -180,16 +180,25 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
         if row and (not s.topic or "#" + s.topic in json.loads(row["words"])):
             return row
     probes = [("~" if w[0] == ">" else ">") + w[1:] if w[0] in "~>" else w for w in words]
+    # A partial sample can hide a second plausible history. Read one extra
+    # anchor to detect overflow without changing the direct-match candidates.
+    complete = len(probes) <= 12
     for w in sorted(probes, key=lambda w: not _CODE.fullmatch(w))[:12]:
-        for row in db.execute(
+        rows = db.execute(
             """SELECT a.step,m.* FROM anchors a JOIN steps m ON a.step=m.rowid
-            WHERE a.user=? AND a.token=? ORDER BY a.step DESC LIMIT 4""",
+            WHERE a.user=? AND a.token=? ORDER BY a.step DESC LIMIT 5""",
             (user, w),
-        ):
+        ).fetchall()
+        if len(rows) > 4 and w[0] not in "~>":
+            complete = False
+        for row in rows[:4]:
             candidates[row["step"]] = row
     best = None
     score = (0.0, 0)
+    histories: dict[str, list[sqlite3.Row]] = {}
     for pos, row in candidates.items():
+        if row["phase"] not in ("pending", "uncertain"):
+            histories.setdefault(row["memory"], []).append(row)
         weight = _affinity(
             words,
             json.loads(row["words"]),
@@ -199,7 +208,38 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
         )
         if weight and (weight, pos) > score:
             score, best = (weight, pos), row
-    return best
+    if best is not None or not words or not complete:
+        return best
+    return _joint(words, histories)
+
+
+def _joint(words, histories):
+    """Two independent sources can identify a history when neither does alone."""
+    # Never use this fallback to infer an explicit identity or to turn a
+    # speaker, reply address or measurement into a subject.
+    if any(w[0] in "#=@" or _CODE.fullmatch(w) for w in words):
+        return None
+    wanted = {w for w in words if w[0] not in "~>"}
+    match = None
+    for rows in histories.values():
+        if len(rows) < 2:
+            continue
+        evidence: dict[tuple, set[str]] = {}
+        for row in rows:
+            cues = wanted.intersection(json.loads(row["words"]))
+            evidence.setdefault((row["stream"], row["source"]), set()).update(cues)
+        shared = set().union(*evidence.values())
+        if len(shared) < 2 or 2 * len(shared) < len(wanted) or shared in evidence.values():
+            continue
+        # Overlapping character pairs of a single word are one clue.
+        if len(shared) == 2 and all(not w.isascii() for w in shared):
+            a, b = shared
+            if a[-1] == b[0] or b[-1] == a[0]:
+                continue
+        if match is not None:
+            return None
+        match = max(rows, key=lambda row: row["step"])
+    return match
 
 
 def _resolve(words, prior, parent, grounded):
@@ -223,29 +263,36 @@ def _address(s: Segment) -> list:
 
 
 def _compact(head, s: Segment, importance: int) -> str:
-    """Keep eight exact addresses. Thin dense old stretches before isolated changes."""
+    """Carry recent detail and progressively coarser witnesses of each kind."""
     trail = json.loads(head["trail"]) if head else []
-    trail.append([*_address(s), stamp(s.end), importance])
-    if len(trail) > 8:
-        times = [instant(item[4]) for item in trail]
-        supported = max((i for i, item in enumerate(trail) if item[5] >= 0), default=0)
-        change = max((i for i, item in enumerate(trail) if item[5] == 2), default=0)
-
-        def value(i):
-            # Removing i joins two gaps. Their product measures the increase
-            # in squared gap length. Discount older detail, not whole eras.
-            before = (times[i] - times[i - 1]).total_seconds() + 1
-            after = (times[i + 1] - times[i]).total_seconds() + 1
-            age = (times[-1] - times[i]).total_seconds() + 1
-            return (4 ** trail[i][5]) * before * after / age
-
-        # Keep the origin, last two observations, last confirmed and latest change.
-        del trail[
-            min(
-                (i for i in range(1, len(trail) - 2) if i not in (supported, change)), key=value
-            )
-        ]
-    return json.dumps(trail, ensure_ascii=False, separators=(",", ":"))
+    trail.append([*_address(s), stamp(s.end), importance, 1])
+    supported = max((i for i, item in enumerate(trail) if item[5] >= 0), default=0)
+    change = max((i for i, item in enumerate(trail) if item[5] == 2), default=0)
+    # An exponential histogram per kind. Keep one recent block at a scale
+    # while its two older peers roll up. Never blend text or source identities.
+    levels: dict[tuple[int, int], list[int]] = {}
+    removed = set()
+    for i in range(1, len(trail) - 2):
+        if i in (supported, change):
+            continue
+        kind = trail[i][5]
+        size = trail[i][6] if len(trail[i]) > 6 else 1
+        while True:
+            bucket = levels.setdefault((kind, size), [])
+            bucket.append(i)
+            if len(bucket) < 3:
+                break
+            older, newer, recent = bucket
+            bucket[:] = [recent]
+            removed.add(older)
+            size *= 2
+            trail[newer][6:] = [size]
+            i = newer
+    return json.dumps(
+        [v for i, v in enumerate(trail) if i not in removed],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 def _evidence(db, user, address):
@@ -596,9 +643,26 @@ def memories(
     cutoff: str,
     limit: int,
     matches: list[Segment] | None,
+    query: str = "",
 ) -> list[Story]:
+    from dataclasses import replace
+
+    def render(part: Segment, step: sqlite3.Row, focus: str):
+        # The episode may be tentative even if its source is ready.
+        phase = step["phase"]
+        if phase in ("pending", "uncertain"):
+            part = replace(part, status=phase)
+        _, _, (passage,) = retrieval.summarize([part], focus, 180 + len("YYYY-MM-DD HH:MM  "))
+        return passage
+
+    def cues(text: str):
+        return retrieval.tokens(text.removeprefix("[uncertain] ").removeprefix("[pending] "))
+
     visible = "user=? AND finish<=? AND since<=? AND (until='' OR until>?)"
     args = (user, cutoff, cutoff, cutoff)
+    terms = set(retrieval.tokens(query)[:24])
+    words = [(w, retrieval.tokens(w)) for w in re.findall(r"[^\W_]+", query)]
+    hits: dict[str, list[tuple[Segment, sqlite3.Row]]] = {}
     if matches is None:
         ids = [
             row[0]
@@ -609,7 +673,10 @@ def memories(
             )
         ]
     else:
-        ids = list(dict.fromkeys(lookup(index, s, cutoff)["memory"] for s in matches))[:limit]
+        for match in matches:
+            state = lookup(index, match, cutoff)
+            hits.setdefault(state["memory"], []).append((match, state))
+        ids = list(hits)[:limit]
     result = []
     for identity in ids:
         steps = list(
@@ -623,14 +690,27 @@ def memories(
         chosen = [_evidence(db, user, item) for item in trail]
         states = {s.link: lookup(index, s, cutoff) for s in chosen}
         parts = list(chosen)
-        if len(steps) > 1000 and matches:
-            # Keep a direct old hit even when the recent detail page is full.
-            for match in matches:
-                if match.link not in states and len(parts) < 1000:
-                    matched = lookup(index, match, cutoff)
-                    if matched["memory"] == identity:
-                        states[match.link] = matched
-                        parts.append(match)
+        passages = [render(s, states[s.link], query) for s in chosen]
+        missing = terms.copy()
+        for passage in passages:
+            if not missing:
+                break
+            missing.difference_update(cues(passage.text))
+        # Only ranked witnesses from this memory may fill a gap. Charge a cue
+        # only when its text survives clipping, not merely when the source matched.
+        for match, state in hits.get(identity, ()):
+            if not missing or len(parts) >= 1000:
+                break
+            if match.link in states:
+                continue
+            focus = " ".join(w for w, keys in words if not missing.isdisjoint(keys))
+            passage = render(match, state, focus)
+            added = missing.intersection(cues(passage.text))
+            if added:
+                missing.difference_update(added)
+                passages.append(passage)
+                states[match.link] = state
+                parts.append(match)
         for step in steps:
             if len(parts) >= 1000:
                 break
@@ -645,21 +725,16 @@ def memories(
                     db, user, (link.ref.stream, link.ref.source, link.ref.version, link.part)
                 )
             )
-        lines = []
-        for part in chosen:
-            state = states[part.link]
-            phase = state["phase"]
-            tag = f"[{phase}] " if phase in ("uncertain", "pending") else ""
-            quote = retrieval.excerpt(part.text, set(), 180)
-            lines.append(f"{part.interval[0]:%Y-%m-%d %H:%M}  {tag}{quote}")
+        passages.sort(key=lambda p: p.at)
         result.append(
             Story(
                 chosen[-1].topic or "",
                 episodes(parts, states, interpret=len(steps) <= 1000),
                 len(steps) > 1000,
-                "\n".join(lines),
+                "\n".join(f"{p.at:%Y-%m-%d %H:%M}  {p.text}" for p in passages),
                 identity,
-                tuple(p.link for p in chosen),
+                tuple(p.link for p in passages),
+                tuple(passages),
             )
         )
     return result

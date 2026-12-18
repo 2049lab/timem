@@ -100,15 +100,27 @@ def record(model_dir, jpeg):
 | --- | --- |
 | A source arrives | A versioned original, the supplied annotations and any newly measured results. Request missing work with `want=`. |
 | A stream interprets it | One or more **segments** with locators and optional links to earlier evidence. |
-| The event takes shape | Related observations close in time share an **episode**. Later episodes can continue the same **memory**. Each write carries forward up to eight links to the original evidence. |
+| The event takes shape | Related observations close in time share an **episode**. Later episodes can continue the same **memory**. The number of evidence links in its overview grows logarithmically with the history. Every original stays searchable. |
 | New evidence arrives | A new observation can mark a change. A correction revises the old observation. A tentative reading stays visible while `memory.current` points to the last supported episode. |
 | Someone asks | `m.memories("Cedar Park")` opens the stored histories. `m.recall(question)` picks passages across them for one question. Both accept `as_of=`. |
 
 **What runs locally?** PCM WAV levels and quiet intervals, image grids, frame differences and motion windows. Install `timem-core[image]` for common image formats or FFmpeg for video sampling. Reuse supplied transcripts, captions, speaker labels and timestamps. Register a [recognizer](https://github.com/2049lab/timem/blob/main/docs/media.md) for ASR, OCR or semantic interpretation. An unmet request stays pending. URIs are never fetched.
 
-**How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://github.com/2049lab/timem/blob/main/docs/processors.md) or a [local similarity scorer](https://github.com/2049lab/timem/blob/main/docs/bge.md). Overviews quote the evidence.
+**How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. Clues from separate records can connect a new observation to a memory when only one history fits. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://github.com/2049lab/timem/blob/main/docs/processors.md) or a [local similarity scorer](https://github.com/2049lab/timem/blob/main/docs/bge.md). Overviews quote the evidence.
 
 **How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://github.com/2049lab/timem/blob/main/docs/architecture.md)
+
+## Follow a week on the timeline
+
+Run `python examples/timeline.py week.html` from the checkout with TiMem installed.
+Open the file locally and select **首次独骑** (first solo ride). The photo shows
+the rider's seat being released. The recording says nobody helped during the ride.
+The motion log supplies the distance. Select **关联图** to revisit earlier practice.
+
+Each lane takes its name from a stream. The [example](https://github.com/2049lab/timem/blob/main/examples/timeline.py)
+adds **骑行进展** (cycling progress) with a processor that reads four allowed
+streams when a practice ends. Solid arrows point from evidence to the result
+that cites it. Dashed lines connect records grouped into a shared history.
 
 ## What happened at second 115?
 
@@ -225,11 +237,11 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 
 **Recognition made raw media searchable.** On 48 COCO photos, local Qwen3-VL-2B captions put the right image in the top five for **156 of 192** human descriptions. Whisper tiny put the right clip in the top five for **68 of 73** LibriSpeech quotes. With measurements alone both scored zero. [Photo protocol](https://github.com/2049lab/timem/blob/main/docs/visual.md) · [Speech protocol](https://github.com/2049lab/timem/blob/main/docs/speech.md)
 
-**How much does memory contribute?** We replayed the same evidence through the previous
-SDK and this checkout. For text generation the reader and write-time model used
+**How much does memory contribute?** Each replay compared two SDK revisions on the same evidence.
+The linked protocols identify the versions tested. For text generation the reader and write-time model used
 DeepSeek. The answer prompt stayed fixed and the SDK’s write instructions changed. All figures are development results.
 
-| Task | Previous SDK | This checkout |
+| Task | Earlier run | Later run |
 | --- | ---: | ---: |
 | [EgoLifeQA](https://github.com/2049lab/timem/blob/main/docs/egolife.md) · all 500 questions, supplied captions and speech | 224/500 | 225/500 |
 | [Real video](https://github.com/2049lab/timem/blob/main/docs/realworld.md) · recover both tracks in five results, common recording URI | 2/125 | 19/125 |
@@ -262,6 +274,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
 | `m.search("wind")` | Prefer literal matches. Multi-term questions can fall back to ranked direct hits. Use `literal=True` to require the substring. |
 | `m.timeline()` | Browse episodes in event order. |
+| `m.visualize()` | Return a private, offline HTML snapshot in Chinese. It contains readable evidence. Later deletions do not revoke exported copies. |
 | `m.memories(query)` | Read evolving histories with their current episode and evidence. The query is optional. |
 | `m.content(ref)` | Open the exact bytes supplied with this revision. |
 | `m.recall(query, budget=...)` | Read an overview with episodes and sources. Omit the query for recent history and older landmarks. |

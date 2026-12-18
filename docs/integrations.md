@@ -111,7 +111,7 @@ Sending `deleted=True` preserves prior revisions for historical reads. `get` can
 
 `to_json` encodes stories, timelines, search results, traces and exact events as JSON strings with UTC timestamps. Stories include the overview, source references and episodes. For a small model prompt, send only `story.overview`. Its character budget does not limit the full serialized result. Keep references available for an authenticated drill-down. Segments retain turn locators and dependency links. Use `m.trace(segment)` for earlier evidence, then `m.get(ref)` for an original. Pass the same `as_of` to all three historical reads.
 
-A stored history from `memories()` has up to eight `highlights`. Each `Link` identifies a revision and a part. Resolve it against the returned segments before opening the original. A later tentative report can be visible alongside the last confirmed episode.
+Treat `story.highlights` from `memories()` as a variable-length list. Its size grows logarithmically with the history. Each `Link` identifies a revision and a part. Resolve it against the returned segments before opening the original. A later tentative report can be visible alongside the last confirmed episode.
 
 ```python
 from timem import Memory
@@ -128,7 +128,7 @@ with Memory(user="reader") as m:
         print(segment.interval, segment.locator, m.get(link.ref).data["value"])
 ```
 
-The overview prioritizes the opening, the latest confirmed change, the latest supported reading and recent reports. A history page holds up to 1,000 segments, including the highlighted ones. Use `recall(question)` to reopen other details. Its `highlights` identify the excerpts selected for that question under the requested budget. The eight-link limit applies to the stored history.
+The overview keeps the opening, the two newest reports, the latest confirmed observation and the latest confirmed change. [Older links are grouped by kind and count](architecture.md). A history page holds up to 1,000 segments, including the highlighted ones. All originals remain searchable with `recall(question)`. Its `highlights` identify the excerpts selected for that question under the requested character budget.
 
 Use `episode.phase` to show when a history starts (`started`), continues (`continued`) or changes (`changed`). A pending or uncertain episode remains visible, while `story.current` points to the last supported episode when one exists. A question can span histories, so `recall` leaves `current` unset.
 

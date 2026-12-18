@@ -22,20 +22,21 @@ PYTHONPATH=build/retention-old/src python benchmarks/retention.py
 
 ## Results
 
-| Check | f72fbac | With highlights |
+| Check | f72fbac | Adaptive highlights |
 | --- | ---: | ---: |
-| Overview characters before / after corrections | 62 / 62 | 453 / 455 |
+| Overview characters before / after corrections | 62 / 62 | 1,909 / 1,911 |
 | Distinct target states quoted | 1/4 | 4/4 |
-| Verified highlight links | API unavailable | 8/8 |
+| Verified highlight links | API unavailable | 33/33 |
 | Selected times with exact links | API unavailable | 5/5 |
 | Current episode ends at last confirmed reading | Yes | Yes |
-| Repairs absent from both overview and 1,000-source page | 3/3 | 3/3 |
+| Repairs absent from both overview and 1,000-source page | 3/3 | 1/3 |
 | Repairs recovered with two segments and 160 characters per query | 3/3 | 3/3 |
 
 Except for character counts, the two snapshots gave identical totals. The new
 overview uses more space to show the history. Both versions retrieved all three
-repair details. The eight links cover a sample of the history. The journal and
-index still retain the underlying evidence.
+repair details. Two repairs now appear directly in the overview. The third
+requires a targeted read. The number of links depends on the sequence of
+observations and changes. The journal retains all the underlying evidence.
 
 ## What counts
 

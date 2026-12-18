@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from itertools import accumulate
 
 import pytest
 
@@ -15,7 +16,7 @@ H = timedelta(hours=1)
 
 def test_a_long_steady_period_retains_middle_history_and_an_old_match():
     with Memory() as m:
-        m.ingest(
+        refs = m.ingest(
             [
                 Change(
                     "notes",
@@ -27,14 +28,54 @@ def test_a_long_steady_period_retains_middle_history_and_an_old_match():
                 for i in range(1100)
             ]
         )
-        (story,) = m.memories("regrouted")
+        counts = []
+        for n in (32, 128, 512, 1100):
+            (raw,) = m._db.execute(
+                "SELECT trail FROM steps WHERE source=? AND until=''", (str(n - 1),)
+            ).fetchone()
+            trail = json.loads(raw)
+            counts.append(len(trail))
+            sizes = [item[6] for item in trail]
+            # Each witness ends its own block. No gap or duplicated report.
+            assert sum(sizes) == n
+            assert [int(item[1]) for item in trail] == [i - 1 for i in accumulate(sizes)]
+            assert all(size > 0 and size & (size - 1) == 0 for size in sizes)
+            assert sizes[0] == 1 and sizes[-2:] == [1, 1]
+            # Two unprotected blocks per scale, plus the origin and newest pair.
+            assert len(trail) <= 3 + 2 * n.bit_length()
+        assert counts[-1] > counts[0]
+
+        (story,) = m.memories()
+        assert "regrouted" not in story.overview
         selected = [int(link.ref.source) for link in story.highlights]
-        assert len(selected) == 8 and selected[0] == 0 and selected[-2:] == [1098, 1099]
-        assert any(200 < t < 900 for t in selected)
+        assert len(selected) == counts[-1] > 8
+        assert selected == [int(item[1]) for item in trail]
+        assert selected[0] == 0 and selected[-2:] == [1098, 1099]
+        # Check the old, middle and recent past, with finer resolution near the end.
+        ages = [1099 - i for i in selected]
+        for width in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512):
+            assert any(width <= age < 2 * width for age in ages)
+        parts = {s.link: s for ep in story.episodes for s in ep.segments}
+        for link, i in zip(story.highlights, selected):
+            assert link.ref == refs[i] and link.part == 0
+            assert parts[link].at == T + i * H
+            assert m.trace(parts[link])[0].text == m.get(refs[i]).text
         assert story.truncated and len(story.sources) == 1000
-        assert any(ref.source == "37" for ref in story.sources)
+        assert refs[37] not in story.sources
+        (targeted,) = m.memories("regrouted")
+        assert targeted.id == story.id and "regrouted" in targeted.overview
+        assert targeted.truncated and len(targeted.sources) == 1000
+        assert refs[37] in targeted.sources
+        (extra,) = set(targeted.highlights).difference(story.highlights)
+        assert extra.ref == refs[37] and set(story.highlights) <= set(targeted.highlights)
+        assert [p.at for p in targeted.passages] == sorted(p.at for p in targeted.passages)
+        assert tuple(p.link for p in targeted.passages) == targeted.highlights
+        assert (
+            next(p.text for p in targeted.passages if p.link == extra) == m.get(extra.ref).text
+        )
+        assert m.memories() == [story]
         assert m.recall("regrouted", limit=1).highlights[0].ref.source == "37"
-        assert len(json.loads(to_json(story))["highlights"]) == 8
+        assert len(json.loads(to_json(story))["highlights"]) == len(selected)
 
 
 def test_overview_links_match_the_budgeted_passages_in_reading_order():
@@ -48,6 +89,57 @@ def test_overview_links_match_the_budgeted_passages_in_reading_order():
         for link, line in zip(answer.highlights, answer.overview.splitlines()):
             assert line.startswith(parts[link].interval[0].strftime("%Y-%m-%d %H:%M"))
             assert parts[link].text[:10] in line
+
+
+def test_query_reopens_one_shared_cue_per_memory_and_only_while_it_is_visible():
+    with Memory() as m:
+        refs = []
+        for i in range(78):
+            text = "Kiln service."
+            if i in (1, 2, 3):
+                text = "Kiln " + "Filler. " * 230 + "Saffron glaze accepted."
+            if i == 4:
+                text = "Kiln fitted with myrtle."
+            refs.append(
+                m.add(
+                    messages=[{"role": "user", "content": text}],
+                    topic="kiln",
+                    source=str(i),
+                    at=T + i * H,
+                    observed_at=T + i * H,
+                )
+            )
+        m.add("Separate saffron pitch", topic="pollen", at=T + 2 * H, observed_at=T + 90 * H)
+        m.add("Foreign saffron", topic="kiln", at=T, observed_at=T, user_id="other")
+        query = "kiln saffron myrtle"
+        baseline = next(s for s in m.memories() if s.topic == "kiln")
+        assert m.memories("kiln")[0].highlights == baseline.highlights
+        stories = {s.topic: s for s in m.memories(query)}
+        assert "myrtle" not in stories["pollen"].overview
+        story = stories["kiln"]
+        assert "Separate" not in story.overview and "Foreign" not in story.overview
+        first, second = (p for p in story.passages if p.link not in baseline.highlights)
+        assert first.link.ref in refs[1:4] and "Saffron glaze accepted." in first.text
+        assert first.locators == ("$.messages[0].content",) and first.truncated
+        assert second.link.ref == refs[4] and "myrtle" in second.text
+        assert all(len(p.text) <= 180 for p in story.passages)
+        assert not story.truncated  # Full evidence page, even with short excerpts.
+        m.update(refs[4], messages=["Kiln service."], observed_at=T + 91 * H)
+        assert all("myrtle" not in s.overview for s in m.memories(query))
+        assert story in m.memories(query, as_of=T + 90 * H)
+
+
+def test_memory_passages_mark_tentative_phases_without_rewriting_ready_evidence():
+    with Memory() as m:
+        m.add("Maybe the kiln is ready.", topic="kiln", at=T)
+        (story,) = m.memories()
+        (passage,) = story.passages
+        assert passage.text == "[uncertain] Maybe the kiln is ready."
+        assert story.episodes[0].segments[0].status == "ready"
+        assert passage.locators == ("$.text",)
+        assert story.overview == f"{passage.at:%Y-%m-%d %H:%M}  {passage.text}"
+        assert story.highlights == (passage.link,)
+        assert json.loads(to_json(story))["passages"] == [json.loads(to_json(passage))]
 
 
 def test_old_format_fails_before_writing_even_with_rebuild(tmp_path):

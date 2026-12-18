@@ -721,7 +721,15 @@ class Memory:
                     similarity=self._score if self._similarity is not None else None,
                 )
                 matches = [storage.segment(r) for r in rows]
-            return evolution.memories(db, index, self._user, cutoff, limit, matches)
+            return evolution.memories(db, index, self._user, cutoff, limit, matches, query)
+
+    def visualize(
+        self, *, user_id: str | None = None, as_of: Time | None = None, limit: int = 500
+    ) -> str:
+        """Return a self-contained, private HTML snapshot of the newest visible evidence."""
+        from . import viewer
+
+        return viewer.render(viewer.build(self, user_id=user_id, as_of=as_of, limit=limit))
 
     def recall(
         self,
