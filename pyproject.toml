@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "timem-core"
-version = "0.6.0"
+version = "0.6.1"
 description = "Multimodal temporal memory for Python, with evolving episodes and versioned evidence"
 readme = "README.md"
 requires-python = ">=3.9"
