@@ -1,104 +1,69 @@
-"""Build bounded reader inputs from one authorized, fixed snapshot of a conversation.
-
-Pass (stream, turns) pairs with dated (time, speaker, text) turns. The caller supplies
-the snapshot, questions and optional similarity function. No answer labels, model
-provider or dataset-specific prompts enter the selection algorithm.
-"""
+"""Translate dated conversations and source coordinates. All retrieval is in Memory.recall."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Iterable, NamedTuple
+import re
+from datetime import datetime
+from typing import NamedTuple
 
-from timem import Change, Memory
-from timem.retrieval import _passage, _sizes, tokens
-
-Turn = tuple[datetime, str, str]
+from timem import Change, Memory, Stream
 
 
 class Passage(NamedTuple):
     at: datetime
     text: str
-    # Zero-based session and turn positions in the input, including unabridged turns.
     positions: tuple[tuple[int, int], ...]
 
 
-def _index(sessions):
-    """Keep the question and its generated response at a single address."""
-    exchanges = {}
-    adjacent = {}
-    streams = {}
-    for i, (stream, session) in enumerate(sessions):
-        previous = None
-        for j, (at, speaker, text) in enumerate(session):
+def changes(sessions):
+    """Assign stable coordinates within a fixed input, keeping generated replies together."""
+    for i, (stream, turns) in enumerate(sessions):
+        groups = {}
+        for j, (at, speaker, text) in enumerate(turns):
             if not speaker.strip() or not isinstance(text, str):
                 raise ValueError("expected a speaker and text for each turn")
-            if previous is None or speaker not in ("assistant", "tool"):
-                key = f"{i:04d}-{j:04d}"
-                streams[key] = stream
-                exchanges[key] = []
-                adjacent[key] = []
-                if previous is not None:
-                    adjacent[previous].append(key)
-                    adjacent[key].append(previous)
-                previous = key
-            exchanges[previous].append((at, speaker, text, (i, j)))
-    return exchanges, adjacent, streams
+            if not groups or speaker not in ("assistant", "tool"):
+                first = j
+                groups[first] = []
+            groups[first].append((at, speaker, text))
+        for j, group in groups.items():
+            at, speaker, text = group[0]
+            end = group[-1][0]
+            source = f"{i:04d}-{j:04d}"
+            messages = [
+                {"role": role, "content": body} if body.strip() else f"{role}:"
+                for _, role, body in group
+            ]
+            yield Change(
+                f"{i}/{stream}",
+                source,
+                1,
+                at=at,
+                end=end,
+                observed_at=end,
+                text=f"{speaker}: {text}" if len(group) == 1 else "",
+                data={"messages": messages} if len(group) > 1 else None,
+            )
 
 
-def _change(key, turns, stream):
-    at, speaker, text, _ = turns[0]
-    end = turns[-1][0]
-    if len(turns) == 1:
-        return Change(stream, key, 1, at=at, observed_at=at, text=f"{speaker}: {text}")
-    messages = [{"role": role, "content": body} for _, role, body, _ in turns]
-    return Change(stream, key, 1, data={"messages": messages}, at=at, end=end, observed_at=end)
+def coordinates(passage):
+    session, first = map(int, passage.link.ref.source.split("-"))
+    positions = []
+    for locator in passage.locators:
+        match = re.match(r"\$\.messages\[(\d+)\]", locator)
+        positions.append((session, first + (int(match[1]) if match else 0)))
+    return Passage(passage.at, passage.text, tuple(dict.fromkeys(positions)))
 
 
-def _read(memory, query, exchanges, adjacent, latest, budget, limit):
-    story = memory.recall(query, limit=limit, as_of=latest)
-    hits = {ref.source for ref in story.sources}
-    support = {}
-    for key in hits:
-        for other in adjacent[key]:
-            delta = exchanges[key][0][0] - exchanges[other][0][0]
-            if other not in hits and abs(delta) <= timedelta(minutes=5):
-                support[other] = support.get(other, 0) + 1
-    # One hop only. A turn between two hits has two independent leads.
-    keys = sorted(hits) + sorted(support, key=lambda k: (-support[k], k))
-    terms = set(tokens(query))
-    groups = [[f"{who}: {text}".strip() for _, who, text, _ in exchanges[k]] for k in keys]
-    # Preserve whole replies when a reader has room. Extras stay brief.
-    lengths = [
-        min(budget if k in hits else 420, sum(map(len, g)) + 3 * (len(g) - 1))
-        for k, g in zip(keys, groups)
-    ]
-    pieces = {}
-    for k, group, n in zip(keys, groups, _sizes(lengths, budget, 0)):
-        turns = exchanges[k]
-        pieces[k] = Passage(turns[0][0], _passage(group, terms, n), tuple(t[3] for t in turns))
-    return [pieces[k] for k in sorted(pieces, key=lambda k: (pieces[k].at, k))]
-
-
-def contexts(
-    sessions: Iterable[tuple[str, Iterable[Turn]]],
-    questions: Iterable[str],
-    *,
-    similarity=None,
-    budget: int = 12600,
-    limit: int = 15,
-) -> Iterable[list[Passage]]:
-    """Yield evidence for each question. Use a new call for each user and cutoff."""
+def contexts(sessions, questions, *, similarity=None, budget=12600, limit=15):
+    """Supply one already authorized snapshot per call. Keep labels outside the input."""
     if type(budget) is not int or budget < 64:
         raise ValueError("budget must be an integer of at least 64 characters")
-    exchanges, adjacent, streams = _index(sessions)
-    latest = max((t[0] for turns in exchanges.values() for t in turns), default=None)
-    with Memory(similarity=similarity) as memory:
-        if exchanges:
-            memory.ingest(_change(k, v, streams[k]) for k, v in exchanges.items())
-        for query in questions:
-            yield (
-                _read(memory, query, exchanges, adjacent, latest, budget, limit)
-                if exchanges
-                else []
-            )
+    events = list(changes(sessions))
+    latest = max((e.end for e in events), default=None)
+    streams = [Stream(name, "chat") for name in sorted({e.stream for e in events})]
+    with Memory(similarity=similarity, streams=streams) as memory:
+        memory.ingest(events)
+        for question in questions:
+            story = memory.recall(question, as_of=latest, limit=limit, budget=budget)
+            yield [coordinates(p) for p in story.passages]

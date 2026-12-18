@@ -101,8 +101,8 @@ files in [the offline guide](bge.md). Use the same adapters and question text.
 We ran LoCoMo with the example scorer and reused cached vectors for
 LongMemEval-S. Both use first-token pooling, L2 normalization and cosine
 similarity over the first 512 tokens, with no query instruction. The cache
-was keyed by text and model. No question labels enter scoring. A model can
-only score up to 64 passages proposed by the SDK. Real deployments should
+was keyed by text and model. No question labels enter scoring. These historical runs used a shortlist of up to 64 passages. The current
+[ranking algorithm](architecture.md#add-a-similarity-signal) also scores recent evidence. Real deployments should
 budget for embedding time and distinguish weak results from evidence.
 
 ### Where the gap comes from

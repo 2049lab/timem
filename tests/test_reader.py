@@ -98,3 +98,27 @@ def test_reader_limit_changes_the_hits_without_crossing_session_boundaries():
     (large,) = contexts(sessions, ["Verdant"], limit=4)
     assert len(small) == 1 and len(large) == 4
     assert small[0] in large
+
+
+def test_adapter_formats_the_same_passages_as_an_application(tmp_path):
+    from timem import Memory, Stream
+
+    session = [
+        (START, "user", "Which parcel is mine?"),
+        (START + timedelta(seconds=2), "assistant", "The amber box."),
+        (START + timedelta(minutes=1), "user", "I moved it to the attic."),
+    ]
+    query = "Where is the amber parcel?"
+    (rendered,) = contexts([("desk", session)], [query], budget=240)
+    with Memory(tmp_path / "journal.db", streams=[Stream("desk", "chat")]) as m:
+        m.add(
+            messages=[{"role": w, "content": t} for _, w, t in session[:2]],
+            stream="desk",
+            at=START,
+            end=session[1][0],
+        )
+        m.add("user: I moved it to the attic.", stream="desk", at=session[2][0])
+        story = m.recall(query, budget=240)
+        assert [(p.at, p.text) for p in story.passages] == [(p.at, p.text) for p in rendered]
+        assert len(story.passages) == 2
+        assert story.passages[0].locators == ("$.messages[0].content", "$.messages[1].content")

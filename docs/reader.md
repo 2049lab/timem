@@ -1,45 +1,52 @@
-# From a conversation to a reader prompt
+# From a question to the original evidence
 
-A search hit can say “under the willow” without saying what was left there. A later turn may be the only record of a change of plan. The [reader example](../benchmarks/reader.py) keeps an exchange together and opens a little of the conversation on either side.
+A chat reply says “Under the willow.” A later note records a change of plan. Write both to the same user's memory and call `recall` once across streams.
 
-Run this from a checkout. It only needs Python.
-
-```sh
-PYTHONPATH=src:benchmarks python - <<'PY'
+```python
 from datetime import datetime, timedelta, timezone
-from reader import contexts
+
+from timem import Memory
 
 at = datetime(2025, 3, 20, 15, tzinfo=timezone.utc)
-turns = [
-    (at, "user", "Where did you leave the spare key?"),
-    (at + timedelta(seconds=1), "assistant", "Under the willow."),
-    (at + timedelta(minutes=2), "user", "I moved it to the blue box."),
-]
-for passages in contexts([("garden", turns)], ["Where is the spare key?"]):
-    for p in passages:
-        print(p.at.isoformat(), p.text, p.positions)
-PY
+later = at + timedelta(minutes=2)
+
+with Memory() as m:
+    m.add(
+        messages=[
+            {"role": "user", "content": "Where did you leave the spare key?"},
+            {"role": "assistant", "content": "Under the willow."},
+        ],
+        source="exchange-17",
+        at=at,
+        observed_at=at,
+    )
+    m.add(
+        "I moved the spare key to the blue box.",
+        stream="notes",
+        source="note-42",
+        at=later,
+        observed_at=later,
+    )
+
+    cutoff = later
+    story = m.recall("Where is the spare key?", as_of=cutoff, limit=8, budget=1200)
+    print(story.overview)
+    for p in story.passages:
+        print(p.at.isoformat(), p.text, p.locators, p.truncated)
+        event = m.get(p.link.ref, as_of=cutoff)
+        print(event.text or event.data["messages"])
 ```
 
-The first passage contains both sides of the exchange. The second contains the correction. Each pair in `positions` is a zero-based session and turn index into the input. It points to the original turn even when only part of the text fits. Keep the positions for inspection and send the dated excerpts to your reader.
+## Read the evidence
 
-## What goes in
+`m.add(messages=...)` defaults to the chat stream. Plain text defaults to notes. Give each independent record a stable source ID. Omit the stream filter on `recall` to search across the user's streams.
 
-Supply one authorized snapshot for one person. Each pair contains a stream name and a session of turns in chronological order. Give independent conversations different stream names. A stream can span sessions, so related messages can still support each other during ranking. Every supplied turn is visible to every question in the call. For a different authorization scope or historical cutoff, build a fresh snapshot. For live updates, revocations and historical reads use the [SDK](architecture.md) directly.
+Use UTC timestamps. `at` records when something happened and `observed_at` records when it became known. Set `cutoff = at` above to see the exchange before the later note was available. Keep the same user and cutoff when opening a source.
 
-## How much is read
+Start with `story.overview`. For a reader prompt, use the dated excerpts in `story.passages`. Use `limit` to bound direct hits and `budget` to control text length in characters. Allow extra room for dates, formatting and instructions.
 
-1. Store a human message with its following `assistant` and `tool` turns as one exchange. Named participants otherwise keep their own turns.
-2. Ask `Memory.recall` for up to 15 segments by default. Pass `limit=` to change the number of direct hits. Pass an optional [local similarity scorer](bge.md) with `similarity=score`. The default runs offline without weights.
-3. Reopen at most one exchange on each side in the same session, with start times at most five minutes apart. Prefer neighbors that support multiple hits. Never expand a neighbor again.
-4. Share a character budget across the results. The default is 12,600. Set `budget=` to an integer of at least 64. Each neighbor can use up to 420 characters. Short passages release space to longer direct matches. A single direct hit can keep its whole reply if it fits. Timestamps and any enclosing prompt are extra. Present the passages in event order.
+Each passage carries a `link` to the evidence, a timestamp `at`, the selected `text` and `locators` within the source. If `truncated` is true, some text was omitted. Use `m.get(p.link.ref, as_of=cutoff)` to inspect the exact source revision. A matching source alone cannot tell you whether the excerpt contains the answer.
 
-For a larger context, call `contexts(sessions, questions, limit=30, budget=25200)`.
-This uses the same search and clipping logic with more room for evidence. More
-context can distract the reader. Replaying only the questions that were missed
-measures recoveries. It cannot tell you how many previously correct answers a
-different budget would lose.
+## Optional scoring
 
-The available space matters when a reply contains a list, table or explanation that concludes with the answer. Compare runs by inspecting the actual text sent to the reader. A source ID that survived retrieval cannot guarantee the answer survived clipping.
-
-This is a reproducible prompt-building example in the repository. The extra turns and optional scorer can both change the result and the cost. Log the actual rendered length. Keep answer keys, grading and evidence annotations outside retrieval. When comparing two runs, count both newly correct answers and regressions on the same questions.
+The default runs offline without model weights. Configure `Memory(similarity=score)` only with a trusted scorer. It receives the query and batches of up to 64 texts, which can include visible messages, replies and neighboring context. Return one score per text in input order. Use a [local scorer](bge.md) to keep that material on the device.

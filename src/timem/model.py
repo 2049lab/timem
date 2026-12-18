@@ -170,6 +170,17 @@ class Link:
 
 
 @dataclass(frozen=True)
+class Passage:
+    """One rendered excerpt, its evidence time and the locations actually shown."""
+
+    link: Link
+    at: datetime
+    text: str
+    locators: tuple[str, ...]
+    truncated: bool
+
+
+@dataclass(frozen=True)
 class Hint:
     """The bounded view of an earlier segment available to a processor."""
 
@@ -238,6 +249,7 @@ class Story:
     overview: str = ""
     id: str = ""
     highlights: tuple[Link, ...] = ()
+    passages: tuple[Passage, ...] = ()
 
     def __post_init__(self) -> None:
         if self.episodes and not self.overview:
@@ -267,7 +279,20 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, datetime):
         return stamp(value)
     if isinstance(
-        value, (Ref, Change, Event, Point, Link, Hint, Segment, Interpretation, Episode, Story)
+        value,
+        (
+            Ref,
+            Change,
+            Event,
+            Point,
+            Link,
+            Passage,
+            Hint,
+            Segment,
+            Interpretation,
+            Episode,
+            Story,
+        ),
     ):
         result = {f.name: getattr(value, f.name) for f in fields(value)}
         if isinstance(value, Story):

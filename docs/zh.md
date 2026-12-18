@@ -247,7 +247,13 @@ with Memory(streams=streams) as m:
 
 应用调用 `m.recall(question)` 或 `m.memories(question)` 时，打分函数可以收到问题和可见候选文本。用户、话题、流和时间范围在打分前生效。处理器的 `ctx.recall(question)` 不会触发打分函数。
 
-候选数量可能超过最终返回的 `limit`。打分函数内不能再次调用 `Memory`。使用外部服务前，先确认它有权接收这些文本。可参考[本地打分示例](processors.md)和 [BGE 英文模型接入指南](bge.md)。
+每次排序最多取 64 条初选文本和最近 1,024 段可见记录，去重后每批最多 64 条，最多调用 17 次。打分函数能看到的内容可能包含用户完整发言和前一句对话，远多于最终返回的 `limit`。打分函数内不能再次调用 `Memory`。使用外部服务前，先确认它有权接收这些文本。可参考[本地打分示例](processors.md)和 [BGE 英文模型接入指南](bge.md)。
+
+## 从回答回到原话
+
+`m.recall("2025年3月7日讨论了什么？")` 也会查当天结束的记录，原话里不必写出日期。支持公历年月和具体日期，按 UTC 解释。要严格限定时间范围，传 `start` 和 `end`。
+
+用 `story.overview` 直接给模型提供上下文。需要引用时，遍历同一次召回的 `story.passages`。每项的 `text` 是实际显示的原话，`locators` 指向显示的部分，`truncated` 表示有内容被裁剪。用 `m.get(p.link.ref, as_of=cutoff)` 按相同用户和时点打开原件。[完整示例](reader.md)
 
 ## 接入已有应用
 

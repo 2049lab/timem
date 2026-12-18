@@ -8,10 +8,11 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
-from datetime import timedelta
+from datetime import date, timedelta
+from itertools import zip_longest
 from typing import Any, Callable, Iterable, Iterator, Optional
 
-from .model import Link, Segment, instant, stamp
+from .model import Passage, Point, Segment, instant, stamp
 from .processors import preview
 
 # Grammatical words and prompt scaffolding do not make good links between events.
@@ -348,8 +349,86 @@ def _exchange(db, where, params, row):
         if not timedelta(0) <= gap <= timedelta(minutes=5):
             continue
         other = _speaker(neighbor["text"])
-        if (who and other and who != other) or earlier["text"].rstrip().endswith(("?", "？")):
+        if (who and other and (who != other or who == "user")) or earlier[
+            "text"
+        ].rstrip().endswith(("?", "？")):
             yield neighbor
+
+
+def _cue(row, previous):
+    """Keep the author's words distinct from a generated response in a long exchange."""
+    text = row["text"]
+    if row["locator"] == "$.messages":
+        points = tuple(Point(**p) for p in json.loads(row["points"]))
+        if points and text == preview(points):
+            return points[0].text
+    if previous is not None and _speaker(text) and _speaker(previous["text"]):
+        gap = instant(row["at"]) - instant(previous["finish"])
+        if (
+            previous["status"] == row["status"] == "ready"
+            and timedelta(0) <= gap <= timedelta(minutes=5)
+            and previous["locator"] != "$.messages"
+            and _speaker(previous["text"]) not in ("assistant", "tool")
+        ):
+            return previous["text"][-240:] + "\n" + text
+    return text
+
+
+def _semantic(db, where, params, query, similarity, shortlist, pool, remember, scores, limit):
+    # A bounded independent page lets paraphrases compete even with zero shared cues.
+    # Every row goes through the same snapshot and filters as the lexical matches.
+    page = list(
+        db.execute(
+            "SELECT s.* FROM segments s WHERE "
+            + where
+            + " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT 1025",
+            params,
+        )
+    )
+    previous = {}
+    views = {}
+    for row in reversed(page[:1024]):
+        group = row["stream"], row["topic"]
+        views[_key(row)] = _cue(row, previous.get(group))
+        previous[group] = row
+    unique = list(dict.fromkeys([*(pool[k]["text"] for k in shortlist), *views.values()]))
+    values = {}
+    for start in reversed(range(0, len(unique), 64)):
+        batch = tuple(unique[start : start + 64])
+        result = list(similarity(query, batch))
+        if len(result) != len(batch):
+            raise ValueError("similarity must return one score per passage")
+        values.update(zip(batch, result))
+    blended = _blend(scores, shortlist, (values[pool[k]["text"]] for k in shortlist))
+    semantic = {}
+    _blend(semantic, views, (values[t] for t in views.values()))
+    ranked = sorted(semantic, key=semantic.get, reverse=True)
+    rows = {_key(row): row for row in page[:1024]}
+    leads = [remember(rows[k]) for k in ranked[:limit]]
+    return blended, leads, len(page) > 1024 or len(ranked) > limit
+
+
+_MONTHS = "january february march april may june july august september october november december".split()
+_CALENDAR = re.compile(
+    r"(?<![0-9])(?:(?P<y>[0-9]{4})[-年](?P<m>[0-9]{1,2})(?:[-月](?P<d>[0-9]{1,2}))?"
+    r"|(?:(?P<before>[0-9]{1,2})\s+)?(?P<month>"
+    + "|".join(_MONTHS)
+    + r")\s+(?:(?P<after>[0-9]{1,2})\s+)?(?P<year>[0-9]{4}))(?![0-9])"
+)
+
+
+def _calendar(query: str) -> str:
+    """Recognize an explicit UTC day or month. Relative dates need a caller's clock."""
+    hit = _CALENDAR.search(query.casefold().replace(",", ""))
+    if not hit:
+        return ""
+    year = int(hit["y"] or hit["year"])
+    month = int(hit["m"]) if hit["m"] else _MONTHS.index(hit["month"]) + 1
+    day = hit["d"] or hit["before"] or hit["after"]
+    try:
+        return date(year, month, int(day or 1)).isoformat()[: 10 if day else 7]
+    except ValueError:
+        return ""
 
 
 def rank(
@@ -441,6 +520,23 @@ def rank(
     candidates = set()
     for term in terms or ("",):
         candidates.update(lookup(term))
+    # Some reports have a timestamp but never mention the date in their text.
+    # The same user, visibility, history and stream constraints apply to both paths.
+    dated = set()
+    prefix = _calendar(query) if expand else ""
+    if prefix:
+        page = list(
+            db.execute(
+                "SELECT s.* FROM segments s WHERE "
+                + where
+                + " AND s.finish GLOB ?"
+                + " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT ?",
+                (*params, prefix + "*", width + 1),
+            )
+        )
+        clipped |= len(page) > width
+        dated = {remember(row) for row in page[:width]}
+        candidates.update(dated)
     direct_clipped = clipped
     if not candidates and similarity is None:
         return [], False
@@ -454,6 +550,10 @@ def rank(
         "SELECT count(*) FROM (SELECT 1 FROM segments s WHERE " + where + " LIMIT 1024)", params
     ).fetchone()[0]
     raw, scores = _lexical(terms, candidates, words, frequency, size)
+    if dated:
+        bonus = max(scores.values(), default=0.0) or 1.0
+        for key in dated:
+            scores[key] = raw[key] + bonus
     if not scores and similarity is None:
         return [], False
 
@@ -516,37 +616,35 @@ def rank(
         frontier = sorted(additions, key=priority, reverse=True)[:3]
 
     blended = False
+    semantic = []
     if similarity is not None:
-        before_model = clipped
-        # A semantic lead may have no literal overlap. Fill spare slots from
-        # the same time-scoped sample, never from raw events or global vectors.
         shortlist = sorted(scores, key=priority, reverse=True)[:64]
-        if len(shortlist) < 64:
-            rest = (set(raw) | lookup("")) - set(shortlist)
-            shortlist.extend(
-                sorted(
-                    rest, key=lambda k: (raw.get(k, 0.0), pool[k]["finish"], k), reverse=True
-                )[: 64 - len(shortlist)]
-            )
-        if shortlist:
-            texts = tuple(pool[k]["text"] for k in shortlist)
-            blended = _blend(scores, shortlist, similarity(query, texts))
-        if not blended:
-            clipped = before_model
-
-    if expand:
-        # Support follows the final ranking, including purely semantic hits.
-        # Accumulate before updating so a neighbour cannot relay its bonus.
-        support: Counter = Counter()
-        for k in sorted(scores, key=priority, reverse=True)[:16]:
-            for neighbor in _exchange(db, where, params, pool[k]):
-                support[remember(neighbor)] += scores[k] * 0.5
-        for k, v in support.items():
-            scores[k] = scores.get(k, 0.0) + v
-
+        blended, semantic, overflow = _semantic(
+            db, where, params, query, similarity, shortlist, pool, remember, scores, limit
+        )
+        clipped |= overflow
     ordered = sorted(scores, key=priority, reverse=True)
+    if semantic:
+        pairs = zip_longest(ordered, semantic)
+        ordered = list(dict.fromkeys(k for pair in pairs for k in pair if k is not None))
+    if expand and ordered:
+        # Open the adjacent context of strong leads just once. It must fit the
+        # original result limit and cannot start another round of expansion.
+        n = min(32, max(1, limit // 3))
+        support = []
+        for k in ordered[:n]:
+            for neighbor in _exchange(db, where, params, pool[k]):
+                support.append(remember(neighbor))
+        ordered = list(dict.fromkeys([*ordered[:n], *support, *ordered[n:]]))
     # When reports repeat, keep the latest and give the beginning a place near the top.
-    if len(terms) == 1 and len(ordered) > 2 and direct_clipped and not blended:
+    if (
+        len(terms) == 1
+        and len(ordered) > 2
+        and direct_clipped
+        and not blended
+        and not semantic
+        and not dated
+    ):
         first = min((k for k in ordered if k in raw), key=lambda k: (pool[k]["finish"], k))
         if ordered[0] != first:
             ordered.remove(first)
@@ -665,43 +763,74 @@ def _sizes(lengths: list[int], budget: int, separator: int) -> list[int]:
     return sizes
 
 
-def _passage(turns: list[str], terms: set[str], size: int) -> str:
-    """Clip each voice separately so an ellipsis never transfers a quote to another speaker."""
-    if len(turns) == 1:
-        return excerpt(turns[0], terms, size)
+def _ranked_sizes(
+    lengths: list[int], leads: list[int], budget: int, separator: int
+) -> list[int]:
+    """Keep a readable lead per result, then finish the strongest matches first."""
+    reserves = [min(n, max(64, min(lead, 512))) for n, lead in zip(lengths, leads)]
+    sizes = _sizes(reserves, budget, separator)
+    spare = budget - sum(sizes) - max(0, len(sizes) - 1) * separator
+    for i, n in enumerate(sizes):
+        extra = min(lengths[i] - n, spare)
+        sizes[i] += extra
+        spare -= extra
+    return sizes
+
+
+def _excerpts(turns: list[str], terms: set[str], size: int) -> list[tuple[int, str]]:
+    """Keep original turn indexes even when only one voice fits."""
     if sum(map(len, turns)) + 3 * (len(turns) - 1) <= size:
-        return " · ".join(turns)
+        return list(enumerate(turns))
     order = list(range(len(turns)))
-    if terms:
-        order.sort(key=lambda i: len(terms.intersection(_terms(turns[i]))), reverse=True)
-    sizes = _sizes([len(turns[i]) for i in order], size, 3)
-    return " · ".join(excerpt(turns[i], terms, n) for i, n in sorted(zip(order, sizes)))
+    # Preserve a first-hand statement before spending its space on a generated reply.
+    if (
+        len(turns) > 1
+        and _speaker(turns[0]) == "user"
+        and all(_speaker(t) in ("assistant", "tool") for t in turns[1:])
+        and len(turns[0]) <= min(512, size)
+        and (
+            size - len(turns[0]) >= 27
+            or not terms
+            or terms.intersection(_terms(turns[0]))
+            or not any(terms.intersection(_terms(t)) for t in turns[1:])
+        )
+    ):
+        rest = size - len(turns[0]) - 3
+        sizes = [len(turns[0])]
+        if rest >= min(len(turns[1]), 24):
+            sizes.extend(_sizes([len(t) for t in turns[1:]], rest, 3))
+    else:
+        if terms:
+            order.sort(key=lambda i: len(terms.intersection(_terms(turns[i]))), reverse=True)
+        sizes = _sizes([len(turns[i]) for i in order], size, 3)
+    return [(i, excerpt(turns[i], terms, n)) for i, n in sorted(zip(order, sizes))]
 
 
 def summarize(
     rows: list[Segment], query: str, budget: int
-) -> tuple[str, bool, tuple[Link, ...]]:
+) -> tuple[str, bool, tuple[Passage, ...]]:
     """Allocate space by rank, write in time order. Never synthesize new statements."""
     if not rows:
         return "", False, ()
     terms = set(tokens(query)[:24])
     parts = []
     lengths = []
-    short = False
+    leads = []
     for s in rows:
         prefix = s.interval[0].strftime("%Y-%m-%d %H:%M  ")
-        if s.status != "ready":
-            prefix += f"[{s.status}] "
-        if budget <= len(prefix) + 8:
-            prefix = ""
-        bodies = [(s.text, True)]
-        if s.points and s.locator in ("$.messages", "$.chunks"):
+        tag = f"[{s.status}] " if s.status != "ready" else ""
+        if budget <= len(prefix) + len(tag) + 8:
+            prefix = tag = ""
+        partial = False
+        bodies = [(s.text, s.locator, True)]
+        if s.points and s.locator in ("$.messages", "$.chunks", "$.sections"):
             # Respect a custom processor's own summary.
             if s.text == preview(s.points):
                 # Only free-form text can contain multiple speakers. Nested labels
                 # in a structured message may be quotations by its author.
                 bodies = [
-                    (p.text, bool(re.fullmatch(r"\$\.\w+\[\d+\]", p.locator))) for p in s.points
+                    (p.text, p.locator, bool(re.fullmatch(r"\$\.\w+\[\d+\]", p.locator)))
+                    for p in s.points
                 ]
         elif s.points and terms:
 
@@ -709,27 +838,40 @@ def summarize(
                 return len(terms.intersection(_terms(text)))
 
             point = max(s.points, key=lambda p: overlap(p.text))
-            if overlap(point.text) > overlap(s.text):
-                bodies = [(point.text, False)]
-                short = True
-        turns = [
-            line
-            for body, freeform in bodies
-            for line in (re.split(rf"(?:\n| · )(?={_LABEL})", body) if freeform else [body])
-            if line.strip()
-        ] or ["…"]
-        parts.append((s.interval[0], prefix, turns))
-        lengths.append(len(prefix) + sum(map(len, turns)) + 3 * (len(turns) - 1))
+            # A custom summary can change the segment locator as well as its text.
+            # Reopen original turns only through the verified preview above.
+            if not point.locator.startswith(
+                ("$.messages[", "$.chunks[", "$.sections[")
+            ) and overlap(point.text) > overlap(s.text):
+                bodies = [(point.text, point.locator, False)]
+                partial = True
+        turns = []
+        locators = []
+        for body, locator, freeform in bodies:
+            lines = re.split(rf"(?:\n| · )(?={_LABEL})", body) if freeform else [body]
+            for line in lines:
+                if line.strip():
+                    turns.append(line)
+                    locators.append(locator)
+        parts.append((prefix, tag, turns, locators, partial))
+        header = len(prefix) + len(tag)
+        lengths.append(header + sum(map(len, turns)) + 3 * (len(turns) - 1))
+        leads.append(header + len(turns[0]) + (64 if len(turns) > 1 else 0))
 
-    sizes = _sizes(lengths, budget, 1)
-    lines = []
-    for i, size in enumerate(sizes):
-        at, prefix, turns = parts[i]
-        line = prefix + _passage(turns, terms, size - len(prefix))
-        lines.append((at, i, line))
-    lines.sort()
-    return (
-        "\n".join(line for _, _, line in lines),
-        short or sizes != lengths,
-        tuple(rows[i].link for _, i, _ in lines),
-    )
+    sizes = _ranked_sizes(lengths, leads, budget, 1)
+    overview = []
+    passages = []
+    for i in sorted(range(len(sizes)), key=lambda j: rows[j].interval[0]):
+        prefix, tag, turns, locators, partial = parts[i]
+        shown = _excerpts(turns, terms, sizes[i] - len(prefix) - len(tag))
+        text = tag + " · ".join(body for _, body in shown)
+        # A one-character budget may leave only an inserted ellipsis.
+        visible = dict.fromkeys(
+            locators[j] for j, body in shown if body != "…" or body == turns[j]
+        )
+        s = rows[i]
+        clipped = partial or sizes[i] < lengths[i]
+        passages.append(Passage(s.link, s.interval[0], text, tuple(visible), clipped))
+        overview.append(prefix + text)
+    short = len(passages) < len(rows) or any(p.truncated for p in passages)
+    return "\n".join(overview), short, tuple(passages)

@@ -160,3 +160,50 @@ def test_identical_scores_have_no_preference_and_do_not_make_a_match():
         dry = m.add("dry")
         assert not m.recall("cloud").sources
         assert m.recall("dry").sources == (dry,)
+
+
+def test_meaning_can_recover_an_old_statement_outside_the_lexical_page():
+    calls = []
+
+    def score(question, texts):
+        calls.append(texts)
+        assert 1 <= len(texts) <= 64
+        assert not any("private" in t for t in texts)
+        return [1 if "borrowed a bicycle" in t else 0 for t in texts]
+
+    with Memory(similarity=score) as m:
+        original = m.add(
+            messages=[
+                {"role": "user", "content": "Context. " * 20 + "I borrowed a bicycle."},
+                {"role": "assistant", "content": "Which route?"},
+            ],
+            at=T,
+            observed_at=T,
+        )
+        for i in range(90):
+            m.add(
+                f"Transportation survey reply {i}", stream="chat", at=T + i * H, observed_at=T
+            )
+        m.add("private", user_id="other", stream="chat", at=T, observed_at=T)
+        m.add("private", at=T, observed_at=T)
+        m.add("private", stream="chat", at=T, observed_at=T + 200 * H)
+        m.delete(original, observed_at=T + 110 * H)
+        story = m.recall("transportation", stream="chat", as_of=T + 100 * H, limit=3)
+        assert original in story.sources
+        assert "borrowed a bicycle" in story.overview
+        assert 1 < len(calls) <= 17
+        calls.clear()
+        later = m.recall("transportation", stream="chat", as_of=T + 120 * H)
+        assert original not in later.sources
+        assert not any("bicycle" in t for batch in calls for t in batch)
+
+
+def test_reject_misaligned_batches_even_when_the_total_count_would_match():
+    def score(question, texts):
+        return [1] * (len(texts) + 1)
+
+    with Memory(similarity=score) as m:
+        for i in range(70):
+            m.add(f"Beacon {i}", at=T + i * H)
+        with pytest.raises(ValueError, match="one score"):
+            m.recall("unrelated")

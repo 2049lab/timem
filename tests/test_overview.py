@@ -1,8 +1,12 @@
 """Extractive recall over fictional statements, with no model or network access."""
 
+import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from timem import Memory
+import pytest
+
+from timem import Memory, Passage, Stream, to_json
 
 T = datetime(2025, 4, 15, tzinfo=timezone.utc)
 FILL = "Additional setup. " * 60
@@ -31,6 +35,9 @@ def test_a_matching_answer_in_a_long_exchange_cannot_inherit_the_questioners_nam
         assert "Mina: Where is the spare sensor?" in story.overview
         assert "shelf six" in story.overview.split("Eli: …")[1]
         assert story.episodes[0].segments[0].points[1].locator == "$.messages[1].text"
+        (passage,) = story.passages
+        assert passage.locators == ("$.messages[0].text", "$.messages[1].text")
+        assert passage.truncated and story.overview.endswith(passage.text)
         assert m.get(ref).data["messages"] == turns
 
 
@@ -69,6 +76,10 @@ def test_budget_includes_timestamps_speaker_labels_ellipses_and_separators():
         for n in (1, 2, 5, 18, 26, 27, 63, 64, 65, 89, 99, 127, 128, 129, 267, 321):
             story = m.recall("orchid", budget=n)
             assert story.truncated and 0 < len(story.overview) <= n
+            assert story.highlights == tuple(p.link for p in story.passages)
+            assert all(p.truncated and p.text in story.overview for p in story.passages)
+            if n == 1:
+                assert story.passages[0].text == "…" and not story.passages[0].locators
             if n >= 267:
                 assert all(f"Courier {i}: …" in story.overview for i in range(4))
                 assert all(f"Orchid box {i}" in story.overview for i in range(4))
@@ -99,18 +110,19 @@ def test_speaker_boundaries_inside_one_message():
         assert "Mira:" not in text and "Eli: …" in text and "drawer." in text
 
 
-def test_custom_preview_wins_over_unchanged_message_points():
-    from dataclasses import replace
-
-    from timem import Stream
-
+@pytest.mark.parametrize("locator", ["$.messages", "$.catalog"])
+def test_custom_preview_wins_over_unchanged_message_points(locator):
     def catalog(event, ctx):
-        return replace(ctx.default()[0], text="Catalog listing")
+        return replace(ctx.default()[0], text="Catalog listing", locator=locator)
 
     with Memory(streams=[Stream("notes", "chat", processor=catalog)]) as m:
         m.add(stream="notes", messages=["Example body"], at=T)
         for query in ("", "catalog", "example"):
-            assert "Example body" not in m.recall(query).overview
+            story = m.recall(query)
+            assert "Example body" not in story.overview
+            for passage in story.passages:
+                assert passage.text == "Catalog listing"
+                assert passage.locators == (locator,)
 
 
 def test_quoted_speaker_in_structured_turn_cannot_replace_the_author():
@@ -134,3 +146,103 @@ def test_a_complete_identifier_survives_a_narrow_window():
         m.add("Sam: " + "preface " * 120 + f"tracking {code} confirmed " + "tail " * 40, at=T)
         for n in range(60, 80):
             assert code in m.recall(code, budget=n).overview
+
+
+def test_passages_track_only_the_structured_turns_that_fit():
+    with Memory() as m:
+        ref = m.add(
+            messages=[
+                {"role": "user", "content": FILL},
+                {"role": "assistant", "content": "The orchid arrived."},
+                {"role": "tool", "content": FILL},
+            ],
+            at=T,
+        )
+        story = m.recall("orchid", budget=70)
+        (passage,) = story.passages
+        assert passage == Passage(
+            story.highlights[0],
+            T,
+            "assistant: The orchid arrived.",
+            ("$.messages[1].content",),
+            True,
+        )
+        assert passage.link.ref == ref
+        assert story.overview == f"{T:%Y-%m-%d %H:%M}  {passage.text}"
+        (full,) = m.recall("orchid", budget=4000).passages
+        assert not full.truncated
+        assert full.locators == tuple(f"$.messages[{i}].content" for i in range(3))
+        assert not m.recall("orchid", user_id="other").passages
+
+
+def test_passage_links_and_evidence_times_round_trip_in_reading_order():
+    with Memory() as m:
+        pending = m.add(uri="clip://pending", at=T + timedelta(days=1))
+        audio = m.add(
+            stream="audio",
+            data={"chunks": [{"start": 14, "end": 29, "speaker": "Eli", "text": "Poppies."}]},
+            at=T,
+            end=T + timedelta(seconds=36),
+        )
+        story = m.recall()
+        first, last = story.passages
+        assert first.link.ref == audio and first.at == T + timedelta(seconds=14)
+        assert first.locators == ("$.chunks[0] @ 14s–29s",)
+        assert first.text == "Eli: Poppies."
+        assert last.link.ref == pending and last.text == "[pending] clip://pending"
+        assert story.overview == "\n".join(
+            f"{p.at:%Y-%m-%d %H:%M}  {p.text}" for p in story.passages
+        )
+        encoded = json.loads(to_json(story))
+        assert encoded["passages"] == [json.loads(to_json(p)) for p in story.passages]
+        assert [p["link"] for p in encoded["passages"]] == encoded["highlights"]
+        assert encoded["passages"][0]["at"] == first.at.isoformat(timespec="microseconds")
+
+
+def test_multipart_turns_and_repeated_speakers_keep_source_paths():
+    with Memory() as m:
+        m.add(messages=[{"role": "user", "content": ["First", {"text": "Second"}]}], at=T)
+        (passage,) = m.recall().passages
+        assert passage.locators == ("$.messages[0].content[0]", "$.messages[0].content[1].text")
+        m.add("Eli: First\nJai: Second", stream="notes", at=T)
+        (plain,) = m.recall(stream="notes").passages
+        assert plain.locators == ("$.text",)
+
+
+def test_a_short_reply_can_use_the_last_few_characters():
+    with Memory() as m:
+        m.add(
+            messages=[
+                {"role": "user", "content": "What is the cobalt code?"},
+                {"role": "assistant", "content": "Cobalt code: FROST-72. " + FILL},
+            ],
+            at=T,
+        )
+        result = m.recall("cobalt code", budget=114)
+        assert "FROST-72" in result.overview
+        assert result.passages[0].truncated
+
+
+def test_complete_the_strongest_reply_before_extending_unrelated_replies():
+    with Memory() as m:
+        for i in range(6):
+            m.add(
+                messages=[
+                    {"role": "user", "content": f"Workshop tool {i}?"},
+                    {"role": "assistant", "content": FILL},
+                ],
+                at=T + timedelta(days=i),
+            )
+        m.add(
+            messages=[
+                {"role": "user", "content": "Workshop calibration checklist?"},
+                {
+                    "role": "assistant",
+                    "content": "Observe the dial. " * 26 + "Finally close valve B.",
+                },
+            ],
+            at=T + timedelta(days=7),
+        )
+        result = m.recall("workshop calibration checklist", budget=1450)
+        assert "Finally close valve B." in result.overview
+        assert len(result.overview) <= 1450

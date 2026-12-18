@@ -62,6 +62,22 @@ The caption came from the caller. TiMem linked the three accounts using shared p
 
 Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://github.com/2049lab/timem/blob/main/docs/releasing.md)
 
+## Ask a question and check the evidence
+
+On `main`, a single [recall](https://github.com/2049lab/timem/blob/main/docs/reader.md) returns a dated overview and the excerpts behind it. A source can match even when the answer falls outside a short excerpt.
+
+```python
+from timem import Memory
+
+with Memory() as m:
+    m.add("The spare key is under the willow.", at="2025-03-07T12:00:00Z")
+    story = m.recall("Where was the spare key on March 7, 2025?", budget=300)
+    print(story.overview)
+    for p in story.passages:
+        print(p.text, p.locators, p.truncated)
+        original = m.get(p.link.ref)
+```
+
 ## Use real models when the input needs them
 
 One local vision-language model can describe a photo and consider whether a later note continues an earlier experience. A local Whisper recognizer can transcribe original audio. Both are optional. The model only proposes a predecessor and a change of state during grouping. TiMem checks the evidence and keeps the originals.

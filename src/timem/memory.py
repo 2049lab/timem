@@ -745,13 +745,14 @@ class Memory:
         rows, clipped = self._select(
             query, topic, stream, start, end, as_of, limit, ranked=True, states=states
         )
-        overview, short, highlights = retrieval.summarize(rows, query, budget or 2000)
+        overview, short, passages = retrieval.summarize(rows, query, budget or 2000)
         return Story(
             query or topic or "",
             evolution.episodes(rows, states, gap),
             clipped or short,
             overview,
-            highlights=highlights,
+            highlights=tuple(p.link for p in passages),
+            passages=passages,
         )
 
     def trace(
