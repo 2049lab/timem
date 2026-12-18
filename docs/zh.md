@@ -6,10 +6,10 @@
 
 ## 安装与读写
 
-需要 Python 3.9 及以上版本，SQLite 需支持 JSON 函数。默认安装没有必需的第三方运行时依赖，示例离线运行。
+需要 Python 和支持 JSON 函数的 SQLite。默认安装没有必需的第三方运行时依赖，基础示例可以离线运行。
 
 ```sh
-pip install timem-core
+python -m pip install timem-core
 ```
 
 建议在新虚拟环境中安装 [timem-core](https://pypi.org/project/timem-core/)，在代码中用 `import timem`。[PyPI 上的 timem](https://pypi.org/project/timem/) 是另一个项目，同一环境混装会有冲突。
@@ -30,7 +30,7 @@ with Memory() as m:
 
 `Memory()` 每次创建独立内存库。换成 `Memory("journal.db", user="reader")` 就能落盘。同一用户、同一条流里，稳定的 `source` 标识一份原始资料。相同内容重试会返回原引用，内容变化用 `update`。更新、删除需要当前版本的引用。旧引用仍能通过 `get` 查看，删除只在日志里加一条删除记录。
 
-从旧版升级时先备份数据库。自定义流需要按用户确认重建处理策略，详见[升级说明](releasing.md)。
+**旧格式 SQLite 库需要在新库回放。** 停止旧写入并备份，用原来的程序导出仍有权使用的原件和修订记录。另建数据库，按观测顺序导入，核对历史快照后切换。`rebuild=True` 只用于同一存储格式内重建处理结果，无法转换旧库。详见[升级说明](releasing.md)。
 
 ## 一段记忆怎么长出来
 
@@ -53,6 +53,9 @@ with Memory() as m:
     assert len(m.timeline()) == 3
     assert m.recall("小满学骑车的事").sources == ride.sources
     print(ride.overview)
+    parts = {s.link: s for e in ride.episodes for s in e.segments}
+    for link in ride.highlights:
+        print(parts[link].locator, m.get(link.ref).at)
 ```
 
 | 写入 | 留下的证据 | 形成的记忆 |
@@ -62,7 +65,9 @@ with Memory() as m:
 | 照片 | 上游图注，可定位到 `$.caption` | “河边”“骑车”“后座”等线索把它接回第一次练习 |
 | 日记 | 第二周原文 | “小满”“我扶”等线索和“第一次”提示变化，开启第二次经历 |
 
-写入时，处理器先把原件拆成带定位的片段。相近且有关的片段组成一次经历（`Episode`），多次经历组成一段记忆（`Story`）。每个片段处理完，SQLite 都会存下当时的归属、阶段和短摘录。可以直接用 `m.memories()` 翻看。提问时，`m.recall()` 再从相关记忆里选证据，组成这一次的回答材料。
+写入时，处理器先把原件拆成带定位的片段。相近且有关的片段组成一次经历（`Episode`），多次经历组成一段记忆（`Story`）。每次写入都会更新记忆的归属、阶段和一组原文引用。`m.memories()` 从这些引用生成带时间的概览。`story.highlights` 最多保留八个 `Link`，优先留下起点、最近确认的变化、最近有依据的记录和末尾两条。每个 `Link` 包含原件修订引用 `ref` 和片段编号 `part`，即使同一张表里有多条读数，也能找到对应的那一条。
+
+一段记忆最多返回一千个片段，概览引用指向的片段也在其中。历史更长时 `truncated` 为真。没入选的原文仍可通过 `m.recall(question)` 查找。提问结果能跨多段记忆，`highlights` 对应本次概览选中的摘录，数量取决于 `limit` 和 `budget`。这种跨记忆选集的 `current` 为 `None`。参见[长记录回查示例](retention.md)。
 
 [运行完整例子](../examples/evolution.py)还可以看到一次分合。照片到得晚，起初聊天和日记分开。照片补到后，两次经历接了起来。后来发现日记把十二米写成了二十米，用 `update` 修正同一份日记。记忆仍有两次经历，回到修改前的 `as_of` 仍能看到二十米。真正发生第三次练习时才用 `add`。
 
@@ -70,13 +75,44 @@ with Memory() as m:
 
 传入 `content=` 可以保存原始字节，`uri=` 只保存地址。上游已经做过的转写、图注和标注放入 `data`。用 `want=` 指定需要的结果，缺少能力的部分保留 `pending`。内置可直接计算 WAV 响度和静音区间、图片色彩、视频抽帧变化、传感器窗口等。常用图片格式需要 `timem-core[image]`，视频需要本机 FFmpeg。语音转写、身份识别、场景解释等由接入的识别器承担。[多模态指南](media.md) · [本机 OCR](../examples/local_ocr.py)
 
-当传感器或模型能提供结构化读数，同一对象、指标和单位会形成连续记录。值发生变化可以立即开启新阶段。带 `uncertain` 的新判断仍会展示，`current` 保留最近一次有支持的经历。任意文本的关联靠词语、编号和时间启发式判断，可能误合或漏合。只问“她什么时候学会的”缺少指代线索，默认算法可能找不到。
+当传感器或模型能提供结构化读数，同一对象、指标和单位会形成连续记录。`started` 表示开始，`continued` 表示后续经历，`changed` 表示出现变化。读数变化可以立即开启新阶段。`uncertain` 和 `pending` 会展示在历史里，`story.current` 指向最近一次有依据的经历。缺少这类经历时为 `None`。任意文本的关联靠词语、编号和时间启发式判断，可能误合或漏合。只问“她什么时候学会的”缺少指代线索，默认算法可能找不到。
 
 [事件归组和跨日延续](evaluation.md) · [真实传感器补录](hapt.md) · [从事件定位原会话](events.md)
 
+## 在一段录音里找到当时的画面
+
+`at` 和 `end` 是整份素材的起止时间。转写里的 `start` 和 `end` 是相对素材开头的秒数。`segment.interval` 把它们换算成可以直接与其他流比较的时间。
+
+```python
+from datetime import datetime, timedelta, timezone
+from timem import Memory
+
+start = datetime(2025, 4, 8, 9, tzinfo=timezone.utc)
+
+def t(seconds):
+    return start + timedelta(seconds=seconds)
+
+with Memory() as m:
+    uri = "archive:stage/take-3"
+    voice = m.add(stream="transcript", source="speech", uri=uri,
+                  at=t(0), end=t(10), observed_at=t(12),
+                  data={"chunks": [{"start": 2, "end": 4, "text": "转动棱镜。"}]})
+    frame = m.add(stream="image", source="frame-3", uri=uri,
+                  at=t(3), observed_at=t(3), data={"caption": "出现绿色光束。"})
+    assert not m.search("棱镜", as_of=t(11))
+    turn = m.search("棱镜", as_of=t(12))[0]
+    assert turn.interval == (t(2), t(4))
+    assert (turn.at, turn.end) == (t(0), t(10))
+    assert set(m.recall("棱镜", as_of=t(12), limit=2).sources) == {voice, frame}
+```
+
+第 3 秒的画面先到。转写中的这句话在第 4 秒结束，整段录音到第 10 秒才结束，第 12 秒拿到转写，之后才能查到。`start` 和 `end` 查询参数按片段时间筛选。`as_of` 同时检查整份素材的结束时间和观测时间。
+
+同一用户、不同媒体流可以共享同一录制的 `uri`。话题一致（也可以都为空）且时间重合时，`timeline` 和 `recall` 可以把画面和话语放到一起。配对只用于查看，不能证明因果。自定义处理器可以用 `Finding(..., span=(2, 4))` 标出相对秒数，`locator` 单独负责原文定位。参见[多轨时间说明](sequences.md)。
+
 ## 把照片、录音和后续变化连起来
 
-在 Apple 芯片的 Mac 上可以用 MLX 跑本地视觉语言模型，语音转写可以用 CPU。先按[视觉模型指南](models.md)和[语音指南](speech.md)下载权重。下面的函数接收权重目录、照片和录音字节。
+在 Apple 芯片的 Mac 上可以用 MLX 跑本地视觉语言模型，语音转写可以用 CPU。先按[视觉模型指南](models.md)和[语音指南](speech.md)下载权重。下面的函数接收权重目录、照片和录音字节，以及录音结束时间。
 
 ```sh
 python -m pip install 'timem-core[mlx,speech]'
@@ -85,13 +121,13 @@ python -m pip install 'timem-core[mlx,speech]'
 ```python
 from timem import Memory, Model, Recognizer
 
-def record(vision_dir, speech_dir, jpeg, wav):
+def record(vision_dir, speech_dir, jpeg, wav, audio_end):
     model = Model.mlx(vision_dir)
     asr = Recognizer.whisper(speech_dir)
     with Memory(model=model, recognizers={"transcript": asr}) as m:
         photo = m.add(stream="image", content=jpeg, at="2025-04-01T12:00:00Z")
         m.add(stream="audio", content=wav, want=("transcript",),
-              at="2025-04-01T12:05:00Z")
+              at="2025-04-01T12:05:00Z", end=audio_end)
         m.add("The blue circle on white became the book cover.", at="2025-04-03T10:00:00Z")
         for story in m.memories():
             for episode in story.episodes:
@@ -99,9 +135,11 @@ def record(vision_dir, speech_dir, jpeg, wav):
         return m.memories(), m.content(photo)
 ```
 
-假设照片里有一个白底蓝圆。第一天，视觉模型给出图注，Whisper 把讨论转成文字。两天后，笔记说这个图案成了书封。写入笔记时，语言模型最多看到 16 条允许读取的历史片段，提出“延续哪一条、情况是否有变化”。程序检查时间、来源和内容线索，再决定能否并入一段经历。原图、转写、笔记和判断分开保存。更正笔记后，用 `as_of` 仍能查看更正前的版本。读取时无需调用模型。
+假设照片里有一个白底蓝圆。第一天，视觉模型给出图注，Whisper 把讨论转成文字。两天后，笔记说这个图案成了书封。写入笔记时，语言模型最多看到 16 条允许读取的历史片段，提出“延续哪一条、情况是否有变化”。
 
-如果只需要图注，可以用 `Memory(recognizers={"caption": model.caption})`，写图时传 `want=("caption",)`，归组仍走本地规则。上游已有图注或转写时，传入 `data` 即可复用。模型可能把不同的事串在一起。我们在双语日志上用 4B 找回了 71 对额外的跨日关联，也多误合了 63 对。具体数据见[模型实测与失败案例](model-evaluation.md)。
+模型的建议在 `episode.interpretation` 中。`same` 表示同一次经历仍在继续，有充分依据时可以跨越通常的时间间隔。`continued` 建议将后续经历接回同一段记忆。`ongoing` 沿用通常的时间规则。模型也可以建议 `changed` 或 `uncertain`。程序检查时间、来源和原文依据，再决定如何归组。界面展示最终阶段时读 `episode.phase`。原图、转写、笔记和判断分开保存。更正笔记后，用 `as_of` 仍能查看更正前的版本。读取时无需调用模型。
+
+如果只需要图注，可以用 `Memory(recognizers={"caption": model.caption})`，写图时传 `want=("caption",)`，归组仍走本地规则。上游已有图注或转写时，传入 `data` 即可复用。模型可能把不同的事串在一起。可查看[模型实测与失败案例](model-evaluation.md)。
 
 ## 先试试不打标签的回忆
 
@@ -195,25 +233,25 @@ with Memory(streams=streams) as m:
 11 点半完成测试，下午 2 点才拿到报告。查下午 1 点的快照，当时仍在等结果。查现在的复核，报告已纳入判断。删除报告后，判断也跟着回退。
 
 - `at` 和 `end` 表示事件区间，`observed_at` 表示何时知晓。回填旧事时，只有确知当时已获得材料，才把观测时间填到过去。时间都要带时区，读出统一使用 UTC。
-- `as_of` 限制当时可见的证据。查询参数 `start`、`end` 只筛选与窗口相交的事件。追溯历史片段时，给 `trace`、`get` 传入同一个 `as_of`。
-- `ctx.history()` 看本流，传流名或元组可看指定流，传 `"*"` 看允许的全部流。只读当前用户、严格早于本次输入开始的片段。一次处理共享读取额度。
+- `as_of` 限制当时可见的证据。查询参数 `start`、`end` 只筛选与窗口相交的片段。追溯历史片段时，给 `trace`、`get` 传入同一个 `as_of`。
+- `ctx.history()` 看本流，传流名或元组可看指定流，传 `"*"` 看允许的全部流。只读当前用户的材料，所引原件必须在本次输入开始前就已结束。一次处理共享读取额度。
 - `ctx.recall()` 与 `ctx.history()` 共享权限、时间窗和额度。前者按相关性查，后者按时间查。用 `citations` 只展示有用的证据。即使某个查询一条都没查到，回填也能触发重算。
 - `timeline` 默认按共享内容、引用和两小时间隔分组。同时发生的两件事可以分开。
 - `search` 优先匹配原文，多词查询未命中时会尝试直接线索。要求严格包含子串时用 `literal=True`。
 - 检索使用词、相邻汉字和编号等本地线索。换种说法可能漏掉，重名也可能带回无关记录。相关片段只表示值得查看。`trace` 单独追溯处理器的实际引用。
-- 正常写入保留每个判断的生效区间。回填观测时间、迁移旧库、重建处理规则及部分批次的中间时点，仍可能需要用当前代码回放。
+- 正常写入保留每个判断的生效区间。回填观测时间、重建处理规则及部分批次的中间时点，仍可能需要用当前代码回放。
 
 ## 可选的相似度打分
 
 当提问和记录的措辞差异很大时，可以用 `Memory(similarity=score)` 接入自己的打分函数。`score(question, passages)` 按原顺序为每个候选片段返回一个有限数值，分数越高表示越相关。返回 `None` 可以跳过单个片段。
 
-只有应用调用 `m.recall(question)`、问题包含非空白字符且存在可见候选时，函数才会收到问题和候选文本。用户、话题、流和时间范围在打分前生效。处理器的 `ctx.recall(question)` 不会触发打分函数。
+应用调用 `m.recall(question)` 或 `m.memories(question)` 时，打分函数可以收到问题和可见候选文本。用户、话题、流和时间范围在打分前生效。处理器的 `ctx.recall(question)` 不会触发打分函数。
 
 候选数量可能超过最终返回的 `limit`。打分函数内不能再次调用 `Memory`。使用外部服务前，先确认它有权接收这些文本。可参考[本地打分示例](processors.md)和 [BGE 英文模型接入指南](bge.md)。
 
 ## 接入已有应用
 
-让连接器为每份原件分配稳定的 `source` 和单调递增的 `revision`。整页导入成功后再推进上游游标。用 `to_json` 将概览、证据和定位信息交给界面，用户展开时再按引用取原件。
+需要独立可见、订正或删除的帧和片段各用一条 `Change`。让连接器为每份原件分配稳定的 `source` 和单调递增的 `revision`。会变的分组名放进 `data`，避免换组后丢失来源身份。整页导入成功后再推进上游游标。用 `to_json` 将概览、证据和定位信息交给界面，用户展开时再按引用取原件。
 
 ```python
 import json
@@ -228,13 +266,15 @@ with Memory(user="reader") as m:
     print(story["overview"])
 ```
 
+`deleted=True` 会留下历史修订，`as_of` 也能回看删除前的内容。撤销访问权限时，应用应先停止该范围的读写，隔离旧库，清除相关投影和缓存，再用仍获授权的资料在新库重建。不同授权范围可以一开始就分库。数据库文件、附件及备份的实际移除由应用负责。
+
 ## 继续试
 
+在[源码仓库](https://github.com/2049lab/timem)根目录运行示例。
+
 ```sh
-git clone https://github.com/2049lab/timem.git
-cd timem
-python examples/untagged.py
-python examples/story.py
+PYTHONPATH=src python examples/untagged.py
+PYTHONPATH=src python examples/story.py
 ```
 
 | 示例 | 可以观察什么 |

@@ -32,7 +32,7 @@ def remember(folder, pixels):
         return m.get(photo).data, m.content(photo)
 ```
 
-**For images alone**, register `Memory(recognizers={"caption": model.caption})` and use `want=("caption",)` on an image. This leaves grouping to the local rules. With `Memory(model=model)` an image supplied as bytes requests a caption by default. An explicit request such as `want=("visual", "caption")` also measures pixels. Existing captions take precedence. A URI never becomes a network request. A generated caption can be wrong. Use `m.content(ref)` to inspect the original.
+**For images alone**, register `Memory(recognizers={"caption": model.caption})` and use `want=("caption",)` on an image. This leaves grouping to the local rules. With `Memory(model=model)`, image bytes without a text description request a caption by default. An explicit request such as `want=("visual", "caption")` also measures pixels. Existing captions take precedence. A URI never becomes a network request. A generated caption can be wrong. Use `m.content(ref)` to inspect the original.
 
 **For audio**, install `timem-core[speech]`. The [speech guide](speech.md) shows how to prepare local Whisper weights. Combine both kinds of input in one journal when authorized.
 
@@ -50,29 +50,39 @@ def open_journal(path, vision_dir, speech_dir):
     ])
 ```
 
-A supplied transcript or a complete list of timed turns avoids ASR. Model-assisted grouping reads the resulting evidence. A video can use supplied captions, [frame measurements](media.md) or individual stills supplied as separate timed images. The bundled adapter processes one image per call. It does not infer identity, prosody or the meaning of an entire video.
+A supplied transcript or a complete list of ready text turns can satisfy a transcript request without ASR. Model-assisted grouping reads the resulting evidence. A video can use supplied captions, [frame measurements](media.md) or individual stills supplied as separate timed images. The bundled adapter processes one image per call. It does not infer identity, prosody or the meaning of an entire video.
 
-## Two fields, no generated journal
+## How TiMem checks a proposed match
 
-A language model sees the current segment and numbered excerpts of eligible earlier segments. It returns a **proposal**.
+Suppose entry 1 says “Unpack a telescope” and the new note says “Aim the instrument at Jupiter”. An adapter can connect them even though the descriptions share no significant words.
 
 ```json
-{"previous": 2, "state": "changed"}
+{"previous": 1, "state": "same", "quotes": ["telescope", "instrument"]}
 ```
 
-- `previous` is a one-based position in this request. Zero means no proposal. The model never receives database keys and cannot choose another user's evidence.
-- `state` is `ongoing` or `changed`. A custom adapter can also report `uncertain`. The latter keeps the last supported episode current. A change in a conversation can happen within one episode. The default two-hour separation still controls when a later text starts a new episode. Structured measurements have their own exact comparison.
-- The model never writes free-form recollections. The engine builds the overview from the recorded segments. The separate image and audio adapters can generate text from raw media. Keep their originals for verification.
+`previous` selects an entry by its one-based position in this prompt. Return `{"previous": 0, "state": "ongoing"}` for no match. The model sees excerpts and cannot supply a database key.
 
-Explicit topics, typed readings, processor citations, measurements and pending inputs bypass this text decision. For eligible segments the local linker still runs. Exact shared identifiers and titles take priority. Otherwise, a proposed merge needs a shared cue after normalization, such as a Chinese character pair or an ASCII token at least four characters long. Conflicting titles block the proposal. With no supported proposal a local match needs at least two shared cues. If a response fails schema or bounds checks, grouping falls back to the original local rules. An unexpected runtime exception rolls back the write.
+For a match, quote the selected earlier excerpt first and the new excerpt second. Each quote must match the excerpt exactly, including case and spaces. Its trimmed length must be 2–180 characters. TiMem checks the displayed excerpts, including on cache hits. A quote from another entry or from beyond the visible text invalidates the entire reply. Local rules then handle grouping, as they do for invalid JSON, unknown fields or an out-of-range index. A callback exception rolls back the write.
 
-Read `episode.interpretation` from `m.memories()` for the last stored decision in an episode, when available. It records the model version, state, current evidence link and a previous link only when the proposed predecessor was in the selected memory. A missing previous link can coexist with a local grouping. The SDK omits decisions on truncated histories and question or filtered views. `m.trace` continues to report processor citations. Association alone does not establish causation.
+Two valid quotes show that the words occurred. They cannot prove that the experiences belong together. Conflicting recognized titles such as `《Dawn》` and `《Dusk》` or distinct codes such as `X17` and `Y19` block a proposed match. An exact local title or code match takes priority. Older adapters can omit `quotes`, in which case a proposed connection needs a shared text cue beyond the speaker or addressee.
+
+| Proposed `state` | Effect |
+| --- | --- |
+| `same` | An accepted match can keep one occurrence together across a gap longer than two hours. |
+| `continued` | Connect a later observation to the memory. The usual time window determines the episode boundary. |
+| `changed` | Signal a milestone. A change within a short conversation can remain in that episode. |
+| `uncertain` | Keep the report tentative and preserve the last supported episode as current. |
+| `ongoing` | Apply the ordinary grouping rules. |
+
+A model state and an episode phase answer different questions. For example, an episode can still have phase `started` after a `changed` report. Without an accepted predecessor, `same` and `continued` revert to `ongoing`. See [how episodes evolve](architecture.md).
+
+The text decision skips segments with explicit topics, structured readings, processor citations, whole-source measurements, and pending or uncertain status. On an untruncated history from `m.memories()`, inspect `episode.interpretation` for the last available decision in an episode. It includes the model version, state, evidence link and an optional previous link. A local association can exist without a previous link. Use `m.trace` for processor citations. The model's quotes never become new journal entries.
 
 ## What a model may read
 
 Enabling `model=` opts unconfigured streams into cross-stream comparison within the current user's journal. The default window is 365 days. Explicit streams use their own `read`, `lookback`, `limit` and `guide`. A stream declared as `Stream("notes")` can compare only its own history by default. `limit=0` passes only the new segment. Each decision is separate from a processor's hint budget.
 
-The model gets up to 16 strictly earlier ready excerpts, each at most 256 characters, and at most 1,200 characters of the current segment. For a long history, ranked matches compete with recent evidence. The selected rows are ordered by end time, newest first. Indirect processor origins and the earliest contributing event must also be within scope. The prompt includes stream names and timestamps. A model callback is trusted code. Use separate files for independently revocable scopes. Stream policies constrain model input and processor reads. They do not implement application authorization.
+The model gets up to 16 strictly earlier ready excerpts, each at most 256 characters, and at most 1,200 characters of the current segment. For long histories, recent evidence and ranked matches compete for those slots. A stream with access to all streams can also revisit eligible highlights from the strongest match. Earlier sources must end before the current source starts, even when a [timed turn](sequences.md) occupies only part of a recording. Entries are ordered by source end time, newest first. Indirect processor origins and the earliest contributing event must also be within scope. The prompt includes stream names and timestamps. A model callback is trusted code. Use separate files for independently revocable scopes. Stream policies constrain model input and processor reads. They do not implement application authorization.
 
 Calls run synchronously inside SQLite writes. The SDK caches a decision per user, model version and exact prompt. A correction can change later prompts and incur additional calls. A retry with identical inputs reuses its result. Historical reads never run the supplied generation callback. A past snapshot that needs reconstruction can reuse exact cached decisions with the matching model configured. If there is no matching cached decision, it uses local rules. Backdating observation time or changing policy can therefore change the reconstruction. Tombstones retain earlier revisions, model outputs and bytes.
 

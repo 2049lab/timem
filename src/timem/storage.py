@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections import deque
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable, Iterator
 
 from . import assets, evolution, processors, retrieval
@@ -35,12 +36,13 @@ CREATE TABLE IF NOT EXISTS receipts (
 CREATE TABLE IF NOT EXISTS segments (
     user TEXT, stream TEXT, source TEXT, version INTEGER, part INTEGER,
     at TEXT, finish TEXT, topic TEXT, text TEXT, status TEXT, locator TEXT, points TEXT,
-    basis TEXT, origins TEXT, earliest TEXT, searchable TEXT,
+    basis TEXT, origins TEXT, earliest TEXT, searchable TEXT, recording TEXT, clip_start TEXT, clip_end TEXT,
     PRIMARY KEY (user,stream,source,part)
 );
 CREATE INDEX IF NOT EXISTS timeline ON segments(user,finish,stream,source,part);
 CREATE INDEX IF NOT EXISTS topic_time ON segments(user,topic,finish,stream,source,part);
 CREATE INDEX IF NOT EXISTS by_stream ON segments(user,stream,finish);
+CREATE INDEX IF NOT EXISTS by_recording ON segments(user,recording,clip_end,clip_start) WHERE recording IS NOT NULL;
 CREATE TABLE IF NOT EXISTS projection_clock (
     user TEXT PRIMARY KEY, frontier TEXT NOT NULL
 );
@@ -67,15 +69,12 @@ CREATE INDEX IF NOT EXISTS by_range ON watches(user,target,hi,lo);
 def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, timeout=10)
     db.row_factory = sqlite3.Row
+    columns = {row[1] for row in db.execute("PRAGMA table_info(steps)")}
+    segments = {row[1] for row in db.execute("PRAGMA table_info(segments)")}
+    if (columns and "trail" not in columns) or (segments and "clip_end" not in segments):
+        db.close()
+        raise ValueError("Incompatible memory format. Replay your sources in a new database.")
     db.executescript(SCHEMA + assets.SCHEMA + evolution.SCHEMA)
-    if not any(row[1] == "decision" for row in db.execute("PRAGMA table_info(steps)")):
-        db.execute("ALTER TABLE steps ADD COLUMN decision TEXT")
-    # The 0.2 topic index lacked tie-breakers, so SQLite could prefer a full
-    # timeline scan for ordered queries. Its replacement also covers its prefix.
-    if db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='segments' AND name='by_topic'"
-    ).fetchone():
-        db.execute("DROP INDEX IF EXISTS by_topic")
     retrieval.setup(db)
     return db
 
@@ -110,6 +109,8 @@ def segment(row: sqlite3.Row) -> Segment:
         row["locator"],
         tuple(Point(**p) for p in json.loads(row["points"])),
         tuple(Link(Ref(**p["ref"]), p["part"]) for p in json.loads(row["basis"])),
+        (instant(row["clip_start"]), instant(row["clip_end"])),
+        row["recording"],
     )
 
 
@@ -364,8 +365,25 @@ class Index:
             searchable = "\n".join(
                 [topic or "", f.text, *(p.text for p in f.points)]
             ).casefold()
+            recording = None
+            # The source stays atomic for visibility and replay. An offset outside
+            # its declared duration remains a locator, never an inferred clock.
+            start, end = item.at, item.end
+            timed = f.span is None or f.span[1] <= (end - start).total_seconds()
+            if f.span is not None and timed:
+                start = item.at + timedelta(seconds=f.span[0])
+                end = item.at + timedelta(seconds=f.span[1])
+            if (
+                timed
+                and item.uri
+                and policy.kind in ("image", "video", "audio", "transcript")
+                and f.locator
+                not in ("$.acoustic", "$.visual", "$.frames", "$.motion", "$.samples")
+            ):
+                # Group on an exact source without exposing file paths or signed URLs.
+                recording = hashlib.sha256(json.dumps([r.user, item.uri]).encode()).hexdigest()
             self.db.execute(
-                "INSERT INTO segments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO segments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     r.user,
                     r.stream,
@@ -383,6 +401,9 @@ class Index:
                     json.dumps(sorted(ctx._origins)),
                     stamp(ctx._earliest),
                     searchable,
+                    recording,
+                    stamp(start),
+                    stamp(end),
                 ),
             )
 

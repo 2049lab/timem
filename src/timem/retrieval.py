@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional
 
-from .model import Segment, instant, stamp
+from .model import Link, Segment, instant, stamp
 from .processors import preview
 
 # Grammatical words and prompt scaffolding do not make good links between events.
@@ -178,7 +178,7 @@ def related(a: Segment, b: Segment) -> bool:
 
 def _speaker(text: str) -> str:
     match = re.match(r"^([\w .'-]{1,32})[:：]\s*", text)
-    return match[1].strip().casefold() if match else ""
+    return match[1].strip().casefold() if match and not match[1].isdigit() else ""
 
 
 def _blend(scores, keys, values):
@@ -215,10 +215,18 @@ def _lexical(terms, candidates, words, frequency, size):
 
     raw = {k: direct(k) for k in candidates}
     best = max(raw.values(), default=0.0)
+    # A rare cue may occur just once. Repeating an ordinary word twice
+    # should not be the only way into the result for a long question.
+    rare = {t for t in terms if frequency[t] * 100 <= size}
     scores = {
         k: v
         for k, v in raw.items()
-        if v >= best * 0.10 and (len(terms) <= 3 or sum(words[k][t] for t in terms) >= 2)
+        if v >= best * 0.10
+        and (
+            len(terms) <= 3
+            or (v >= best * 0.5 and not rare.isdisjoint(words[k]))
+            or sum(words[k][t] for t in terms) >= 2
+        )
     }
     return raw, scores
 
@@ -234,6 +242,87 @@ def _bridge(left, right, overlap, first, second, frequency):
         if strong < 1.8 or (ordinary and len(overlap) == 2 and sparse):
             return 0.0
     return min(0.21, 0.10 + strong * 0.03) / math.sqrt(max(1, frequency - 1))
+
+
+def _corroborate(pool, words, scores, raw, terms):
+    """Two streams can cover different parts of the question at the same time."""
+    # Operate on a small shortlist of already authorized hits. A time match
+    # never establishes identity or creates a new citation.
+    best = max(raw.values(), default=0.0)
+    keys = sorted(raw, key=lambda k: (raw[k], k), reverse=True)[:48]
+    parts = {k: words[k].keys() & set(terms) for k in keys}
+    times = {k: (instant(pool[k]["clip_start"]), instant(pool[k]["clip_end"])) for k in keys}
+    extra: Counter = Counter()
+    for i, key in enumerate(keys):
+        if raw[key] < best * 0.15:
+            break
+        if pool[key]["status"] != "ready":
+            continue
+        left = pool[key]
+        start, end = times[key]
+        for other in keys[i + 1 :]:
+            if raw[other] < best * 0.15:
+                break
+            right = pool[other]
+            if (
+                right["status"] != "ready"
+                or left["stream"] == right["stream"]
+                or left["topic"] != right["topic"]
+            ):
+                continue
+            if parts[other] == parts[key]:
+                continue
+            begin, finish = times[other]
+            gap = max(start - finish, begin - end, timedelta(0))
+            if gap > timedelta(seconds=30):
+                continue
+            for a, b in ((key, other), (other, key)):
+                if parts[b] - parts[a]:
+                    extra[a] = max(extra[a], raw[b] * 0.5 / (1 + gap.total_seconds() / 10))
+    for k, v in extra.items():
+        scores[k] = scores.get(k, raw[k]) + v
+
+
+def _companion(db, where, params, row):
+    """Reopen a synchronized track. A point belongs to a half-open interval."""
+    if not row["recording"] or row["status"] != "ready":
+        return None
+    start, end = row["clip_start"], row["clip_end"]
+    sql = f"""SELECT s.* FROM segments s WHERE {where} AND s.recording=? AND
+              s.stream<>? AND s.topic IS ? AND s.status='ready' AND """
+    args = (*params, row["recording"], row["stream"], row["topic"])
+
+    def covering(at, args):
+        return db.execute(
+            sql
+            + """s.clip_start<=? AND s.clip_end>?
+                    ORDER BY s.clip_end,s.clip_start DESC,s.stream,s.source,s.part LIMIT 1""",
+            (*args, at, at),
+        ).fetchone()
+
+    if start == end:
+        return covering(start, args)
+    middle = instant(start) + (instant(end) - instant(start)) / 2
+    # Seek to either side of the midpoint, even in a very dense sequence.
+    points = []
+    for op, order in (("<", "DESC"), (">=", "ASC")):
+        hit = db.execute(
+            sql
+            + f"""s.clip_start=s.clip_end AND s.clip_end>=? AND s.clip_end<?
+                    AND s.clip_end{op}? ORDER BY s.clip_end {order},s.stream,s.source,s.part LIMIT 1""",
+            (*args, start, end, stamp(middle)),
+        ).fetchone()
+        if hit:
+            points.append(hit)
+    for point in sorted(points, key=lambda r: abs(instant(r["clip_start"]) - middle)):
+        # Reopening a point cannot assign it to a different overlapping turn.
+        owner = covering(
+            point["clip_start"], (*params, row["recording"], point["stream"], row["topic"])
+        )
+        if owner and _key(owner) == _key(row):
+            return point
+    # Separate continuous tracks can both describe the same instant.
+    return covering(stamp(middle), args)
 
 
 def _exchange(db, where, params, row):
@@ -338,6 +427,13 @@ def rank(
                 except OverflowError:
                     break
                 rows.extend(db.execute(sql + " AND c.finish<=?" + order, (*args, edge, 2)))
+            # A busy week can exhaust the recent page within minutes. Keep a
+            # stratified sample across the full visible lifetime of a cue.
+            if term and len(rows) > width:
+                oldest = instant(rows[width]["finish"])
+                for part in range(1, 8):
+                    edge = stamp(origin - (origin - oldest) * part / 8)
+                    rows.extend(db.execute(sql + " AND c.finish<=?" + order, (*args, edge, 3)))
         found = {remember(row) for row in rows}
         hits[term] = found
         return found
@@ -365,6 +461,8 @@ def rank(
         row = pool[k]
         return scores[k], row["finish"], k
 
+    if expand and len(terms) >= 2:
+        _corroborate(pool, words, scores, raw, terms)
     # Restore context by following shared cues in a few strong witnesses, never a
     # global nearest neighbour. Each extra hop loses weight and consumes probes.
     frontier = sorted(scores, key=priority, reverse=True)[:4]
@@ -453,6 +551,15 @@ def rank(
         if ordered[0] != first:
             ordered.remove(first)
             ordered.insert(1, first)
+    if expand and ordered and limit > 1:
+        # One aligned witness can complement the strongest lead without
+        # displacing independent matches from the rest of the page.
+        pair = _companion(db, where, params, pool[ordered[0]])
+        if pair:
+            key = remember(pair)
+            if key in ordered:
+                ordered.remove(key)
+            ordered.insert(1, key)
     chosen: list[tuple] = []
     represented: set[frozenset[str]] = set()
     for k in ordered:
@@ -571,16 +678,18 @@ def _passage(turns: list[str], terms: set[str], size: int) -> str:
     return " · ".join(excerpt(turns[i], terms, n) for i, n in sorted(zip(order, sizes)))
 
 
-def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
+def summarize(
+    rows: list[Segment], query: str, budget: int
+) -> tuple[str, bool, tuple[Link, ...]]:
     """Allocate space by rank, write in time order. Never synthesize new statements."""
     if not rows:
-        return "", False
+        return "", False, ()
     terms = set(tokens(query)[:24])
     parts = []
     lengths = []
     short = False
     for s in rows:
-        prefix = s.at.strftime("%Y-%m-%d %H:%M  ")
+        prefix = s.interval[0].strftime("%Y-%m-%d %H:%M  ")
         if s.status != "ready":
             prefix += f"[{s.status}] "
         if budget <= len(prefix) + 8:
@@ -609,7 +718,7 @@ def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
             for line in (re.split(rf"(?:\n| · )(?={_LABEL})", body) if freeform else [body])
             if line.strip()
         ] or ["…"]
-        parts.append((s.at, prefix, turns))
+        parts.append((s.interval[0], prefix, turns))
         lengths.append(len(prefix) + sum(map(len, turns)) + 3 * (len(turns) - 1))
 
     sizes = _sizes(lengths, budget, 1)
@@ -618,4 +727,9 @@ def summarize(rows: list[Segment], query: str, budget: int) -> tuple[str, bool]:
         at, prefix, turns = parts[i]
         line = prefix + _passage(turns, terms, size - len(prefix))
         lines.append((at, i, line))
-    return "\n".join(line for _, _, line in sorted(lines)), short or sizes != lengths
+    lines.sort()
+    return (
+        "\n".join(line for _, _, line in lines),
+        short or sizes != lengths,
+        tuple(rows[i].link for _, i, _ in lines),
+    )

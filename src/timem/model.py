@@ -118,6 +118,7 @@ class Finding:
     points: tuple[Point, ...] = ()
     status: str = "ready"
     citations: tuple[Link, ...] | None = None
+    span: tuple[float, float] | None = None  # seconds from the start of this source
 
 
 Processor = Callable[[Event, "Context"], Union[Finding, Iterable[Finding]]]
@@ -192,6 +193,8 @@ class Segment:
     locator: str
     points: tuple[Point, ...]
     basis: tuple[Link, ...]
+    interval: tuple[datetime, datetime]  # evidence time within the source
+    recording: str | None = None
 
     @property
     def link(self) -> Link:
@@ -234,6 +237,7 @@ class Story:
     truncated: bool
     overview: str = ""
     id: str = ""
+    highlights: tuple[Link, ...] = ()
 
     def __post_init__(self) -> None:
         if self.episodes and not self.overview:

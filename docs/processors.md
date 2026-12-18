@@ -19,13 +19,14 @@ Without an explicit definition the stream name acts as its kind. `m.add("a note"
 | --- | --- | --- |
 | `text` | Supply the top-level text argument | Verbatim text |
 | `chat`, `ai` | `messages` array of strings or turns | Ordered points grouped by topic or exchange |
-| `audio`, `transcript`, `video` | `chunks` array of turns with optional `seconds` | Points with timecodes |
-| `audio` | `transcript` string | Supplied transcript |
+| `audio`, `transcript`, `video` | `chunks` with optional `start` and `end` or `seconds` | Timed turns become separate segments with speaker and source points |
+| Any kind | `subtitles`, `segments`, `annotations`, `ocr` | Searchable evidence with supplied timecodes and status |
+| `audio`, `transcript`, `video` | `transcript` string when no chunks are supplied | Supplied transcript |
 | `image`, `video` | `caption` string | Supplied caption |
 | `document` | `sections` array of strings or turns | Ordered section points |
-| `sensor` | `samples` array of finite numbers and optional `unit` | Count, minimum, arithmetic mean and maximum |
+| `sensor` | Scalar `samples` or three-axis `xyz`, optional `hz`, `window`, `threshold` | Sample statistics, adjacent differences or measured window transitions |
 | `activity`, `event` | `name` string | Supplied event name |
-| Other or missing interpretation | Retain the URI and original payload | Pending segment |
+| No usable finding | Original payload and optional URI | A locatable `pending` segment |
 
 ### From an observation to a changing memory
 
@@ -53,7 +54,7 @@ with Memory(streams=[Stream("meter", want=("observations",))], recognizers=model
 
 Every kind accepts `data["observations"]` as a list. A reading has a nonempty `name`, a scalar `value` and optionally `subject`, `unit`, `locator` and `status`. The `event`, `activity` and `sensor` kinds also accept a single reading directly. Subject, name and unit form an exact key within the user. Use a subject when tracking different objects. Different units stay separate. Any difference in the displayed value counts as a change. Filter noise and normalize units upstream when appropriate. The original log line and a derived reading can be independently searchable segments with the same source.
 
-Use a recognizer for reusable work on the declared content. Use a processor with `ctx` for decisions that depend on earlier events. A user-provided processor controls its whole output. Start with `ctx.default()` to keep built-in findings.
+Use a recognizer for reusable work on the declared content. Use a processor with `ctx` for decisions that depend on earlier events.
 
 ### Conversations and attachments
 
@@ -84,13 +85,13 @@ with Memory() as m:
 - A turn accepts `text` or `content`, an optional `speaker` or `role`, and optional `topic` and `stage`. Explicit topics group turns across the source. A turn without a topic inherits the event topic. With neither, a `user` or `client` turn starts a new segment. Untagged `assistant` and `tool` replies follow that turn, including its topic if supplied. Plain strings keep their original indices.
 - A content array can mix strings and objects. Text parts with type `text`, `input_text`, `output_text` or no type become searchable points. Each other part gets its own pending segment. Use its locator and source reference to recover the original payload.
 - Stages use explicit annotations first, then case-insensitive prefix rules in declaration order, then [built-in cues](../src/timem/processors.py) and question marks. Unmatched conversation turns are `unknown`. The preview includes the opening and latest point of each stage. Search covers all point texts.
-- Locators beginning with `$.` refer to the original data fields, with `$.text` reserved for the top-level text. Custom locators can use a page, frame or offset convention of your choice. The whole input shares one time interval. Split a conversation into separate events to set different observation times.
+- Locators beginning with `$.` refer to the original data fields, with `$.text` reserved for the top-level text. Custom locators can use a page, frame or offset convention of your choice. Use the source reference to retrieve the revision behind a locator. A timecode in a locator alone does not set an evidence interval.
 
 For media, top-level text is treated as a supplied description. Pass only the URI and metadata when the contents have not been interpreted. Files stay where you put them. A reference alone cannot preserve the contents of a mutable external file.
 
 ## Write a processor
 
-A callable receives an `Event` and a short-lived `Context`. Return one `Finding` or an iterable. An empty iterable preserves the input as pending. Use `ctx.default()` for the built-in output and `ctx.guide` for an optional instruction string. Only your code or model can interpret a guide.
+A callable receives an `Event` and a short-lived `Context`. Return one `Finding` or an iterable. An empty iterable preserves the input as pending. Use `ctx.default()` for the built-in output and `ctx.guide` for an optional instruction string. Only your code or a [configured model](models.md) can interpret a guide.
 
 ```python
 from dataclasses import replace
@@ -108,23 +109,33 @@ with Memory(streams=[catalog]) as m:
 
 Use `m.recall(topic="prints")` to select the exact group. The positional argument in `m.recall(question)` is always a text query, even when the question matches a topic name. Combine both to look for evidence within a group, as in `m.recall("ink", topic="prints")`.
 
-An adapter can also call a real local recognizer. This factory accepts a function taking a URI and a guide and returning recognized text. An empty result falls back to the built-in behavior.
+### Locate evidence within a source
+
+Give a finding a `span` in seconds from the source start. A marker at a single instant uses equal offsets. In this example, the instrument records an opening at second 3. A reader can find it inside the log after the complete recording becomes available.
 
 ```python
-from timem import Finding, Stream
+from datetime import datetime, timedelta, timezone
+from timem import Finding, Memory, Stream
 
-def camera(recognize):
-    def read(event, ctx):
-        if event.uri:
-            text = recognize(event.uri, ctx.guide)
-            if text:
-                return Finding(text, locator="frame:0")
-        return ctx.default()
-    return Stream("camera", "image", processor=read, version="1",
-                  guide="Transcribe visible labels. Leave unreadable words blank.")
+def marker(event, ctx):
+    t = event.data["seconds"]
+    return Finding(event.data["label"], locator="$.label", span=(t, t))
+
+start = datetime(2025, 4, 1, tzinfo=timezone.utc)
+tick = start + timedelta(seconds=3)
+end = start + timedelta(seconds=10)
+with Memory(streams=[Stream("meter", processor=marker)]) as m:
+    m.add(stream="meter", at=start, end=end, observed_at=end,
+          data={"seconds": 3, "label": "Valve opened"})
+    hit, = m.search("valve", start=tick, end=tick)
+    assert hit.interval == (tick, tick)
+    assert (hit.at, hit.end) == (start, end)
+    assert not m.search("valve", as_of=tick)
 ```
 
-Processors run on ingestion, dependent replay, explicit rebuild and some historical reads. For expensive or changing recognizers, prefer running recognition separately and writing back the result with `m.update(ref, data={**m.get(ref).data, "caption": text}, observed_at=...)`. Use the time the result became available. Keep untrusted URIs away from filesystem or network calls until you have validated them.
+`Finding.span` accepts an ordered pair of finite, nonnegative numbers. TiMem converts an in-range span into `Segment.interval` in UTC. Without a span, or when the span exceeds the source duration, the interval defaults to the entire source. Query filters `start` and `end` use inclusive overlap with the evidence interval. Visibility at `as_of` still requires both the source end and the revision's observation time to have passed. See [timed media](sequences.md) and [snapshot rules](architecture.md).
+
+Processors can run again during dependent replay, a rebuild or historical reconstruction. Keep them deterministic. Put expensive recognition in a [recognizer](media.md) so replay can use the saved result. For a result that arrives later, update the source with the complete upstream payload and set `observed_at` to when the result became available.
 
 ## Read only useful context
 
@@ -140,7 +151,7 @@ Set `Stream(read=("crew", "bench"))` to permit those streams plus the stream its
 
 Both methods return frozen hints and share the same read policy, time window, call count and hint budget. `ctx.history()` orders hints newest first. `ctx.recall(question)` ranks local evidence and can follow shared cues and citations for up to two steps. It never invokes an application’s `similarity` callback.
 
-Hints carry a segment link, time bounds, topic, status and the first 512 characters of the segment text. They contain no original payload. Filter by status before relying on a hint. Only segments ending **before** this input starts are eligible. The earliest contributing event must begin inside the requested window. A reader must have access to every stream queried by an upstream processor, even if a query returned no matches. A prior all-stream query with unrestricted access therefore requires unrestricted access downstream.
+Hints carry a segment link, source time bounds, topic, status and the first 512 characters of the segment text. They contain no original payload. Filter by status before relying on a hint. Only sources ending **before** this input starts are eligible, even for a finding with an earlier span. The earliest contributing event must begin inside the requested window. A reader must have access to every stream queried by an upstream processor, even if a query returned no matches. A prior all-stream query with unrestricted access therefore requires unrestricted access downstream.
 
 Call history only when needed. In [the project example](../examples/story.py) a requirement found in chat triggers a second lookup for a test. In [the IMU example](../examples/imu.py) signal statistics decide whether a travel lookup is useful. A context expires when its processor returns.
 
@@ -200,4 +211,4 @@ The callback can see more texts than the final `limit` allows. It scores a bound
 
 ## Change a policy
 
-Pass the same stream definitions whenever you reopen a user's database. timem checks a signature of the configuration. The callable itself is never serialized or hashed. Bump `Stream.version` when your code or model changes. Reopen with `Memory(path, streams=updated_streams, rebuild=True)` to replace that user's projections and dependencies atomically. Other handles with a different signature will reject further operations. Rebuilding reinterprets old evidence, including historical snapshots, under the new rules.
+Pass the same stream definitions whenever you reopen a user's database. TiMem checks a signature of the configuration. The callable itself is never serialized or hashed. Bump `Stream.version` when your processor changes. A [recognizer](media.md) has its own version for caching. Reopen with `Memory(path, streams=updated_streams, rebuild=True)` to replace that user's projections and dependencies atomically. Other handles with a different signature will reject further operations. Rebuilding reinterprets old evidence, including historical snapshots, under the new rules.

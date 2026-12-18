@@ -55,8 +55,8 @@ def _change(key, turns, stream):
     return Change(stream, key, 1, data={"messages": messages}, at=at, end=end, observed_at=end)
 
 
-def _read(memory, query, exchanges, adjacent, latest):
-    story = memory.recall(query, limit=15, as_of=latest)
+def _read(memory, query, exchanges, adjacent, latest, budget, limit):
+    story = memory.recall(query, limit=limit, as_of=latest)
     hits = {ref.source for ref in story.sources}
     support = {}
     for key in hits:
@@ -68,25 +68,37 @@ def _read(memory, query, exchanges, adjacent, latest):
     keys = sorted(hits) + sorted(support, key=lambda k: (-support[k], k))
     terms = set(tokens(query))
     groups = [[f"{who}: {text}".strip() for _, who, text, _ in exchanges[k]] for k in keys]
+    # Preserve whole replies when a reader has room. Extras stay brief.
     lengths = [
-        min(840 if k in hits else 420, sum(map(len, g)) + 3 * (len(g) - 1))
+        min(budget if k in hits else 420, sum(map(len, g)) + 3 * (len(g) - 1))
         for k, g in zip(keys, groups)
     ]
     pieces = {}
-    for k, group, n in zip(keys, groups, _sizes(lengths, 12600, 0)):
+    for k, group, n in zip(keys, groups, _sizes(lengths, budget, 0)):
         turns = exchanges[k]
         pieces[k] = Passage(turns[0][0], _passage(group, terms, n), tuple(t[3] for t in turns))
     return [pieces[k] for k in sorted(pieces, key=lambda k: (pieces[k].at, k))]
 
 
 def contexts(
-    sessions: Iterable[tuple[str, Iterable[Turn]]], questions: Iterable[str], *, similarity=None
+    sessions: Iterable[tuple[str, Iterable[Turn]]],
+    questions: Iterable[str],
+    *,
+    similarity=None,
+    budget: int = 12600,
+    limit: int = 15,
 ) -> Iterable[list[Passage]]:
     """Yield evidence for each question. Use a new call for each user and cutoff."""
+    if type(budget) is not int or budget < 64:
+        raise ValueError("budget must be an integer of at least 64 characters")
     exchanges, adjacent, streams = _index(sessions)
     latest = max((t[0] for turns in exchanges.values() for t in turns), default=None)
     with Memory(similarity=similarity) as memory:
         if exchanges:
             memory.ingest(_change(k, v, streams[k]) for k, v in exchanges.items())
         for query in questions:
-            yield _read(memory, query, exchanges, adjacent, latest) if exchanges else []
+            yield (
+                _read(memory, query, exchanges, adjacent, latest, budget, limit)
+                if exchanges
+                else []
+            )

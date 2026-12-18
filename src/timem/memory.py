@@ -594,8 +594,10 @@ class Memory:
         if not isinstance(query, str):
             raise TypeError("expected a text query")
         with self._snapshot(as_of) as (db, cutoff):
+            displaced = False
 
             def group(rows: list[Segment]) -> None:
+                nonlocal displaced
                 if states is not None and rows:
                     if any(x is not None for x in (start, end, stream, topic)):
                         states.update(evolution.subset(rows))
@@ -605,15 +607,17 @@ class Memory:
                             (s.link, evolution.lookup(index, s, cutoff)) for s in rows
                         )
                         if ranked and query:
-                            evolution.complete(db, index, rows, states, cutoff, limit)
+                            displaced = evolution.complete(
+                                db, index, rows, states, cutoff, limit
+                            )
 
             where = "s.user=? AND s.finish<=?"
             params = [self._user, cutoff]
             if start is not None:
-                where += " AND s.finish>=?"
+                where += " AND s.clip_end>=?"
                 params.append(stamp(start))
             if end is not None:
-                where += " AND s.at<=?"
+                where += " AND s.clip_start<=?"
                 params.append(stamp(end))
             if topic is not None:
                 where += " AND s.topic=?"
@@ -648,7 +652,7 @@ class Memory:
             )
             result = [storage.segment(row) for row in rows]
             group(result)
-            return result, clipped
+            return result, clipped or displaced
 
     def search(
         self,
@@ -741,12 +745,13 @@ class Memory:
         rows, clipped = self._select(
             query, topic, stream, start, end, as_of, limit, ranked=True, states=states
         )
-        overview, short = retrieval.summarize(rows, query, budget or 2000)
+        overview, short, highlights = retrieval.summarize(rows, query, budget or 2000)
         return Story(
             query or topic or "",
             evolution.episodes(rows, states, gap),
             clipped or short,
             overview,
+            highlights=highlights,
         )
 
     def trace(

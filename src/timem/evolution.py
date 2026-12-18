@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS steps (
     position INTEGER PRIMARY KEY,
     user TEXT, stream TEXT, source TEXT, part INTEGER, version INTEGER,
     finish TEXT, memory TEXT, episode TEXT, phase TEXT, words TEXT,
-    opening TEXT, turning TEXT, latest TEXT, reading TEXT,
+    trail TEXT, reading TEXT,
     since TEXT, until TEXT, decision TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS by_evidence ON steps(user,stream,source,part,until);
@@ -75,40 +75,94 @@ def _features(s: Segment) -> tuple[list[str], str]:
     # Keep a speaker's name out of the general vocabulary of an entire conversation.
     text = re.sub(r"(?m)^[\w .'-]{1,32}[:：]\s+", "", s.text[:1024])
     names = ["@" + m[0][1:-1].casefold() for m in _TITLE.finditer(text)]
+    # A direct address is a reply cue within one conversation, not a project ID.
+    speaker = retrieval._speaker(s.text)
+    if speaker and speaker not in ("user", "assistant", "tool", "system"):
+        names.append("~" + speaker)
+        recipient = re.match(r"@?([\w.-]{2,32})[,：:]|@(\w+)", text.strip())
+        if recipient:
+            names.append(">" + (recipient[1] or recipient[2]).casefold())
+            text = text.strip()[recipient.end() :]
+
+    # Multiword proper names give one cue, not independent votes for every
+    # part of a person's or place's name.
+    def phrase(match):
+        names.append(":" + match[0].casefold())
+        return " "
+
+    text = re.sub(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b", phrase, text)
     words = [w for w in retrieval.tokens(text) if not w.isdigit()]
     return list(dict.fromkeys(names + words))[:32], ""
 
 
-def _affinity(words: list[str], old: list[str], text: str, near: bool) -> float:
+def _conflict(words, old):
+    for marker in ("@", "#", "="):
+        a = {w for w in words if w.startswith(marker)}
+        b = {w for w in old if w.startswith(marker)}
+        if a and b and not a.intersection(b):
+            return True
+    # A shared title, a direct reply or a quoted phrase cannot override distinct IDs.
+    codes = {w for w in words if _CODE.fullmatch(w)}
+    if not codes:
+        return False
+    previous = {w for w in old if _CODE.fullmatch(w)}
+    return bool(previous and codes.isdisjoint(previous))
+
+
+def _affinity(words, old, text, gap, same_stream):
+    if _conflict(words, old):
+        return 0
     shared = set(words).intersection(old)
+    if any(k[0] in "=#@" or _CODE.fullmatch(k) for k in shared):
+        return 4
+    if same_stream and timedelta(0) <= gap <= timedelta(minutes=5):
+        # Direct reply and response to a direct address.
+        if any(("~" + w[1:]) in old for w in words if w.startswith(">")) or any(
+            (">" + w[1:]) in old for w in words if w.startswith("~")
+        ):
+            return 3
+    a = [w for w in words if w[0] not in "~>"]
+    b = [w for w in old if w[0] not in "~>"]
+    shared = set(a).intersection(b)
     if not shared:
         return 0
-    if any(t.startswith("@") for t in words) and any(t.startswith("@") for t in old):
-        return 4 if any(t.startswith("@") for t in shared) else 0
-    if any(k[0] in "=#" or _CODE.fullmatch(k) for k in shared):
-        return 3
-    # Longer shared phrases and rare identifiers carry more information than one name.
-    fraction = len(shared) / min(len(words), len(old))
-    # Generic overlap does not outweigh an unmatched identifying code.
-    if len(shared) == 2 and not near and any(_CODE.fullmatch(w) for w in words + old):
+    fraction = len(shared) / min(len(a), len(b))
+    density = 2 * len(shared) / (len(a) + len(b))
+    if any(t.startswith("~") for t in words) and any(t.startswith("~") for t in old):
+        if len(shared) < 2 or density < 0.3:
+            return 0
+    if len(shared) >= 2 and all(not t.isascii() for t in shared):
+        # Overlapping character pairs from a single short word count once.
+        if (
+            len(shared) == 2
+            and density < 0.35
+            and any(x != y and x[-1] == y[0] for x in shared for y in shared)
+        ):
+            return 0
+    if len(shared) == 1:
+        term = next(iter(shared))
+        if (
+            _TURN.search(text)
+            and text.casefold().startswith(term.lstrip(":"))
+            and len(term) >= 5
+        ):
+            return 0.4
+        if term.startswith(":"):
+            return 0
+        if (
+            gap <= GAP
+            and fraction >= 0.16
+            and (
+                (term.isascii() and len(term) >= 5) or (not term.isascii() and fraction >= 0.25)
+            )
+        ):
+            return fraction
         return 0
-    if len(shared) >= 2 and (near or fraction >= 0.16 or len(shared) >= 3):
-        return 1 + fraction
-    if len(shared) > 1:
+    if len(shared) == 2 and gap > GAP and any(_CODE.fullmatch(w) for w in a + b):
         return 0
-    one = next(iter(shared))
-    if near and (
-        (one.isascii() and len(one) >= 5 and fraction >= 0.16)
-        or (not one.isascii() and fraction >= 0.25)
-    ):
-        return fraction
-    if (
-        _TURN.search(text)
-        and text.casefold().startswith(one)
-        and (not one.isascii() or len(one) >= 5)
-    ):
-        return 0.4
-    return 0
+    if density < 0.16 and len(shared) < 3 and gap > GAP:
+        return 0
+    return 1 + density + fraction / 2
 
 
 def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row | None:
@@ -125,7 +179,8 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
         ).fetchone()
         if row and (not s.topic or "#" + s.topic in json.loads(row["words"])):
             return row
-    for w in sorted(words, key=lambda w: not _CODE.fullmatch(w))[:12]:
+    probes = [("~" if w[0] == ">" else ">") + w[1:] if w[0] in "~>" else w for w in words]
+    for w in sorted(probes, key=lambda w: not _CODE.fullmatch(w))[:12]:
         for row in db.execute(
             """SELECT a.step,m.* FROM anchors a JOIN steps m ON a.step=m.rowid
             WHERE a.user=? AND a.token=? ORDER BY a.step DESC LIMIT 4""",
@@ -136,44 +191,84 @@ def _prior(db: sqlite3.Connection, s: Segment, words: list[str]) -> sqlite3.Row 
     score = (0.0, 0)
     for pos, row in candidates.items():
         weight = _affinity(
-            words, json.loads(row["words"]), s.text, s.at - instant(row["finish"]) <= GAP
+            words,
+            json.loads(row["words"]),
+            s.text,
+            s.at - instant(row["finish"]),
+            row["stream"] == s.ref.stream,
         )
         if weight and (weight, pos) > score:
             score, best = (weight, pos), row
     return best
 
 
-def _resolve(
-    words: list[str], prior: sqlite3.Row | None, parent: sqlite3.Row | None
-) -> sqlite3.Row | None:
-    """Protect exact matches and require independent support for a proposed merge."""
+def _resolve(words, prior, parent, grounded):
+    """Trust stable identifiers. A rejected weak guess cannot silently merge stories."""
     local = set(words).intersection(json.loads(prior["words"])) if prior else set()
     if any(w.startswith("@") or _CODE.fullmatch(w) for w in local):
         return prior
-    if parent is not None:
-        old = set(json.loads(parent["words"]))
-        titles = {t for t in words if t.startswith("@")}
-        conflicting = (
-            titles and any(t.startswith("@") for t in old) and not titles.intersection(old)
-        )
-        if not conflicting and any(
-            not t.isascii() or len(t) >= 4 for t in old.intersection(words)
-        ):
-            return parent
-    # A single weak cue without model support can be a coincidence.
-    return prior if len(local) >= 2 else None
+    if parent is None:
+        return None
+    old = json.loads(parent["words"])
+    if _conflict(words, old):
+        return None
+    shared = set(old).intersection(words)
+    if grounded or any(w[0] not in "~>" and (not w.isascii() or len(w) >= 4) for w in shared):
+        return parent
+    return None
+
+
+def _address(s: Segment) -> list:
+    return [s.ref.stream, s.ref.source, s.ref.version, s.part]
+
+
+def _compact(head, s: Segment, importance: int) -> str:
+    """Keep eight exact addresses. Thin dense old stretches before isolated changes."""
+    trail = json.loads(head["trail"]) if head else []
+    trail.append([*_address(s), stamp(s.end), importance])
+    if len(trail) > 8:
+        times = [instant(item[4]) for item in trail]
+        supported = max((i for i, item in enumerate(trail) if item[5] >= 0), default=0)
+        change = max((i for i, item in enumerate(trail) if item[5] == 2), default=0)
+
+        def value(i):
+            # Removing i joins two gaps. Their product measures the increase
+            # in squared gap length. Discount older detail, not whole eras.
+            before = (times[i] - times[i - 1]).total_seconds() + 1
+            after = (times[i + 1] - times[i]).total_seconds() + 1
+            age = (times[-1] - times[i]).total_seconds() + 1
+            return (4 ** trail[i][5]) * before * after / age
+
+        # Keep the origin, last two observations, last confirmed and latest change.
+        del trail[
+            min(
+                (i for i in range(1, len(trail) - 2) if i not in (supported, change)), key=value
+            )
+        ]
+    return json.dumps(trail, ensure_ascii=False, separators=(",", ":"))
+
+
+def _evidence(db, user, address):
+    from .storage import segment
+
+    row = db.execute(
+        """SELECT * FROM segments WHERE user=? AND stream=? AND source=?
+              AND version=? AND part=?""",
+        (user, *address[:4]),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("incomplete evidence in memory snapshot")
+    return segment(row)
 
 
 def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None = None) -> None:
     words, value = _features(s)
     prior = _prior(db, s, words)
     ancillary = s.locator in ("$.acoustic", "$.visual", "$.frames", "$.motion")
-    if ancillary and s.part and not s.topic:
-        prior = db.execute(
-            """SELECT * FROM steps WHERE user=? AND stream=? AND source=?
-                             AND part=0 AND until=''""",
-            (s.ref.user, s.ref.stream, s.ref.source),
-        ).fetchone()
+    # Whole-source measurements have no unique parent turn. They remain
+    # searchable without replacing speech or confirming a tentative report.
+    if ancillary:
+        words, prior = [], None
     decision = None
     state = ""
     if judge and not (
@@ -186,8 +281,12 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
     ):
         result = judge.decide(db, s)
         if result is not None:
-            parent, state = result
-            prior = _resolve(words, prior, parent)
+            parent, state, grounded = result
+            prior = _resolve(words, prior, parent, grounded)
+            if state in ("same", "continued") and (
+                not prior or not parent or parent["memory"] != prior["memory"]
+            ):
+                state = "ongoing"
             link = None
             if parent is not None and prior is not None and parent["memory"] == prior["memory"]:
                 link = [parent[k] for k in ("stream", "source", "version", "part")]
@@ -195,10 +294,8 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
     anchor = _id(s)
     memory = episode = anchor
     phase = "started"
-    quote = s.text.replace("\n", " ")
-    line = f"{s.at:%Y-%m-%d}  " + (quote if len(quote) <= 180 else quote[:179] + "…")
-    opening = latest = line
-    turning = ""
+    head = None
+    changed = False
     tentative = s.status != "ready" or state == "uncertain" or _HEDGE.search(s.text)
     if prior:
         memory = prior["memory"]
@@ -207,9 +304,6 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
             ORDER BY finish DESC,rowid DESC LIMIT 1""",
             (s.ref.user, memory),
         ).fetchone()
-        opening, turning = head["opening"], head["turning"]
-        if ancillary and head["phase"] != "pending":
-            latest = head["latest"]
         changed = (
             value != head["reading"]
             if value
@@ -218,6 +312,10 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
         if value and tentative:
             value = head["reading"]
         same_window = s.at - instant(head["finish"]) <= GAP
+        # Later evidence can continue the same experience within this episode.
+        # Only an explicit same-occurrence judgment extends the local window.
+        if state == "same":
+            same_window = True
         uncertain = head["phase"] in ("pending", "uncertain")
         # A change within a conversation can be part of that same episode.
         split = (value and changed) or (bool(tentative) != uncertain)
@@ -226,17 +324,12 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
             phase = head["phase"]
         else:
             phase = "changed" if changed else "continued"
-        if changed and not tentative and not uncertain:
-            turning = head["latest"]
     if tentative:
         if not prior:
             value = ""
-        if prior and head["phase"] not in ("pending", "uncertain"):
-            turning = head["latest"]
         phase = "pending" if s.status == "pending" else "uncertain"
-        latest = f"[{phase}] {line}"
-        if not prior:
-            opening = latest
+    weight = -1 if tentative else 2 if changed else int(episode == anchor)
+    trail = _compact(head, s, weight)
     r = s.ref
     fields = (
         r.user,
@@ -249,9 +342,7 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
         episode,
         phase,
         json.dumps(words, ensure_ascii=False),
-        opening,
-        turning,
-        latest,
+        trail,
         value,
     )
     # Preserve one continuous validity interval when replay changed nothing.
@@ -265,7 +356,7 @@ def _write(db: sqlite3.Connection, s: Segment, since: str, judge: Judge | None =
             since = old["since"]
             db.execute("DELETE FROM steps WHERE position=?", (old["position"],))
     cur = db.execute(
-        """INSERT INTO steps VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)""",
+        """INSERT INTO steps VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)""",
         (*fields, since, decision),
     )
     db.executemany(
@@ -356,39 +447,47 @@ def complete(
     states: dict[Link, sqlite3.Row],
     cutoff: str,
     limit: int,
-) -> None:
-    """Reopen the first and newest evidence of a strong lead when room remains."""
-    from .storage import segment
-
-    if not rows or len(rows) >= limit or len(rows) > 3:
-        return
-    head = states[rows[0].link]
-    if any(states[s.link]["memory"] != head["memory"] for s in rows[:3]):
-        return
+) -> bool:
+    """Follow a strong lead into its compact history. Never relay a reopened link."""
+    if not rows or limit == 1:
+        return False
     user = rows[0].ref.user
-    for direction in ("DESC", "ASC"):
-        if direction == "ASC" and head["phase"] != "changed":
+    leader = states[rows[0].link]["memory"]
+    if any(states[s.link]["memory"] != leader for s in rows[:3]):
+        return False
+    head = index.execute(
+        """SELECT trail FROM steps WHERE user=? AND memory=? AND finish<=?
+           AND since<=? AND (until='' OR until>?)
+           ORDER BY finish DESC,stream DESC,source DESC,part DESC LIMIT 1""",
+        (user, leader, cutoff, cutoff, cutoff),
+    ).fetchone()
+    trail = json.loads(head[0])
+    changes = [item for item in trail if item[5] == 2]
+    if not changes:
+        return False
+    # Retain the most recent confirmed state even after a pending measurement.
+    supported = next((item for item in reversed(trail) if item[5] >= 0), trail[0])
+    addresses = [_address(row) for row in rows]
+    # A change is meaningful relative to the state on either side of it.
+    candidates = [supported]
+    if any(mark[:4] in addresses for mark in changes):
+        candidates.append(trail[0])
+    displaced = False
+    for item in candidates:
+        if item[:4] in addresses:
             continue
-        for step in index.execute(
-            f"""SELECT * FROM steps WHERE user=? AND memory=?
-               AND finish<=? AND since<=? AND (until='' OR until>?)
-               ORDER BY finish {direction},stream {direction},source {direction},part {direction} LIMIT 3""",
-            (user, head["memory"], cutoff, cutoff, cutoff),
-        ):
-            if direction == "DESC" and step["phase"] != "changed":
-                continue
-            row = db.execute(
-                """SELECT * FROM segments WHERE user=? AND stream=? AND source=?
-                           AND part=? AND version=?""",
-                (user, step["stream"], step["source"], step["part"], step["version"]),
-            ).fetchone()
-            s = segment(row)
-            if s.link not in states:
-                states[s.link] = step
-                rows.append(s)
-                if len(rows) >= limit:
-                    return
+        if len(rows) >= limit:
+            # Preserve the strongest lead. Only replace a redundant tail when
+            # every selected piece belongs to this one history.
+            if displaced or any(states[r.link]["memory"] != leader for r in rows):
                 break
+            states.pop(rows.pop().link)
+            displaced = True
+        s = _evidence(db, user, item)
+        if s.link not in states:
+            states[s.link] = lookup(index, s, cutoff)
+            rows.append(s)
+    return displaced
 
 
 def lookup(db: sqlite3.Connection, s: Segment, cutoff: str) -> sqlite3.Row:
@@ -411,6 +510,41 @@ def _interpret(s: Segment, row: sqlite3.Row) -> Interpretation | None:
     return Interpretation(model, state, s.link, prev)
 
 
+def _aligned(segments: list[Segment]) -> dict[Link, str]:
+    """Align tracks for display only, without merging their long-term histories."""
+    intervals: dict[tuple, list[Segment]] = {}
+    points = []
+    for part in segments:
+        if not part.recording or part.status != "ready":
+            continue
+        if part.interval[1] == part.interval[0]:
+            points.append(part)
+        else:
+            intervals.setdefault((part.recording, part.topic), []).append(part)
+    aligned = {}
+    for point in points:
+        spans = intervals.get((point.recording, point.topic), ())
+        match = min(
+            (
+                s
+                for s in spans
+                if s.ref.stream != point.ref.stream
+                and s.interval[0] <= point.interval[0] < s.interval[1]
+            ),
+            key=lambda s: (
+                s.interval[1],
+                -s.interval[0].timestamp(),
+                s.ref.stream,
+                s.ref.source,
+                s.part,
+            ),
+            default=None,
+        )
+        if match:
+            aligned[match.link] = aligned[point.link] = "sync-" + _id(match)
+    return aligned
+
+
 def episodes(
     segments: list[Segment],
     states: dict[Link, sqlite3.Row],
@@ -422,20 +556,21 @@ def episodes(
         raise ValueError("gap must be nonnegative")
     groups: dict[str, list[Segment]] = {}
     recent: dict[str, tuple[str, str]] = {}
-    for s in sorted(segments, key=lambda s: (s.at, s.end, s.ref.stream, s.ref.source, s.part)):
+    aligned = {} if interpret else _aligned(segments)
+    for s in sorted(segments, key=lambda s: (*s.interval, s.ref.stream, s.ref.source, s.part)):
         row = states[s.link]
         key = row["episode"]
         if gap != GAP:
             # A custom display window changes only the presentation of a memory.
             old = recent.get(row["memory"])
-            key = old[0] if old and s.at - instant(old[1]) <= gap else _id(s)
-            recent[row["memory"]] = (key, max(old[1] if old else "", row["finish"]))
-        groups.setdefault(key, []).append(s)
+            key = old[0] if old and s.interval[0] - instant(old[1]) <= gap else _id(s)
+            recent[row["memory"]] = (key, max(old[1] if old else "", stamp(s.interval[1])))
+        groups.setdefault(aligned.get(s.link, key), []).append(s)
     return tuple(
         Episode(
             g[0].topic,
-            g[0].at,
-            max(s.end for s in g),
+            g[0].interval[0],
+            max(s.interval[1] for s in g),
             tuple(g),
             k,
             states[g[-1].link]["phase"],
@@ -462,8 +597,6 @@ def memories(
     limit: int,
     matches: list[Segment] | None,
 ) -> list[Story]:
-    from .storage import segment
-
     visible = "user=? AND finish<=? AND since<=? AND (until='' OR until>?)"
     args = (user, cutoff, cutoff, cutoff)
     if matches is None:
@@ -486,29 +619,47 @@ def memories(
                 (*args, identity),
             )
         )
-        states = {}
-        parts = []
-        for step in steps[:1000]:
-            row = db.execute(
-                """SELECT * FROM segments WHERE user=? AND stream=? AND source=?
-                       AND part=? AND version=?""",
-                (user, step["stream"], step["source"], step["part"], step["version"]),
-            ).fetchone()
-            s = segment(row)
-            states[s.link] = step
-            parts.append(s)
-        head = steps[0]
-        lines = dict.fromkeys(head[k] for k in ("opening", "turning", "latest") if head[k])
-        if len(steps) > 1000:
-            # Do not claim an origin that has fallen out of the evidence page.
-            lines = dict.fromkeys([head["latest"]])
+        trail = json.loads(steps[0]["trail"])
+        chosen = [_evidence(db, user, item) for item in trail]
+        states = {s.link: lookup(index, s, cutoff) for s in chosen}
+        parts = list(chosen)
+        if len(steps) > 1000 and matches:
+            # Keep a direct old hit even when the recent detail page is full.
+            for match in matches:
+                if match.link not in states and len(parts) < 1000:
+                    matched = lookup(index, match, cutoff)
+                    if matched["memory"] == identity:
+                        states[match.link] = matched
+                        parts.append(match)
+        for step in steps:
+            if len(parts) >= 1000:
+                break
+            link = Link(
+                Ref(user, step["stream"], step["source"], step["version"]), step["part"]
+            )
+            if link in states:
+                continue
+            states[link] = step
+            parts.append(
+                _evidence(
+                    db, user, (link.ref.stream, link.ref.source, link.ref.version, link.part)
+                )
+            )
+        lines = []
+        for part in chosen:
+            state = states[part.link]
+            phase = state["phase"]
+            tag = f"[{phase}] " if phase in ("uncertain", "pending") else ""
+            quote = retrieval.excerpt(part.text, set(), 180)
+            lines.append(f"{part.interval[0]:%Y-%m-%d %H:%M}  {tag}{quote}")
         result.append(
             Story(
-                parts[0].topic or "",
+                chosen[-1].topic or "",
                 episodes(parts, states, interpret=len(steps) <= 1000),
                 len(steps) > 1000,
                 "\n".join(lines),
                 identity,
+                tuple(p.link for p in chosen),
             )
         )
     return result

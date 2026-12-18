@@ -68,3 +68,33 @@ def test_an_empty_turn_keeps_its_position_without_inventing_a_transcript():
     hits = list(contexts([("desk", rows)], ["amber"]))[0]
     assert [hit.positions for hit in hits] == [((0, 0), (0, 1))]
     assert hits[0].text == "user: · assistant: Amber lantern"
+
+
+def test_spare_capacity_keeps_the_end_of_a_long_reply():
+    response = "Study the board. " * 90 + "Two springs are required."
+    turns = [
+        (START, "user", "How do we fix the hinge?"),
+        (START + timedelta(seconds=3), "assistant", response),
+    ]
+    inputs = [("workshop", turns)]
+    (compact,) = contexts(inputs, ["hinge"], budget=190)
+    (complete,) = contexts(inputs, ["hinge"], budget=2000)
+    assert compact[0].positions == complete[0].positions == ((0, 0), (0, 1))
+    assert len(compact[0].text) <= 190
+    assert complete[0].text.endswith(response)
+
+
+@pytest.mark.parametrize("value", [True, 1.5, -1, 63])
+def test_reader_requires_a_readable_budget(value):
+    with pytest.raises(ValueError, match="budget"):
+        list(contexts([], ["amber"], budget=value))
+
+
+def test_reader_limit_changes_the_hits_without_crossing_session_boundaries():
+    sessions = [
+        ("desk", [(START + timedelta(days=i), "Rae", f"Verdant clue {i}")]) for i in range(4)
+    ]
+    (small,) = contexts(sessions, ["Verdant"], limit=1)
+    (large,) = contexts(sessions, ["Verdant"], limit=4)
+    assert len(small) == 1 and len(large) == 4
+    assert small[0] in large

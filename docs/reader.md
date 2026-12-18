@@ -30,8 +30,16 @@ Supply one authorized snapshot for one person. Each pair contains a stream name 
 ## How much is read
 
 1. Store a human message with its following `assistant` and `tool` turns as one exchange. Named participants otherwise keep their own turns.
-2. Ask `Memory.recall` for up to 15 segments. Pass an optional [local similarity scorer](bge.md) with `similarity=score`. The default runs offline without weights.
+2. Ask `Memory.recall` for up to 15 segments by default. Pass `limit=` to change the number of direct hits. Pass an optional [local similarity scorer](bge.md) with `similarity=score`. The default runs offline without weights.
 3. Reopen at most one exchange on each side in the same session, with start times at most five minutes apart. Prefer neighbors that support multiple hits. Never expand a neighbor again.
-4. Share 12,600 characters across the results. Each selected exchange can use up to 840 characters and each additional neighbor up to 420. Timestamps and any enclosing prompt are extra. Present the passages in event order.
+4. Share a character budget across the results. The default is 12,600. Set `budget=` to an integer of at least 64. Each neighbor can use up to 420 characters. Short passages release space to longer direct matches. A single direct hit can keep its whole reply if it fits. Timestamps and any enclosing prompt are extra. Present the passages in event order.
+
+For a larger context, call `contexts(sessions, questions, limit=30, budget=25200)`.
+This uses the same search and clipping logic with more room for evidence. More
+context can distract the reader. Replaying only the questions that were missed
+measures recoveries. It cannot tell you how many previously correct answers a
+different budget would lose.
+
+The available space matters when a reply contains a list, table or explanation that concludes with the answer. Compare runs by inspecting the actual text sent to the reader. A source ID that survived retrieval cannot guarantee the answer survived clipping.
 
 This is a reproducible prompt-building example in the repository. The extra turns and optional scorer can both change the result and the cost. Log the actual rendered length. Keep answer keys, grading and evidence annotations outside retrieval. When comparing two runs, count both newly correct answers and regressions on the same questions.

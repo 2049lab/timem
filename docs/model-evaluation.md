@@ -1,4 +1,6 @@
-# When does a model help memory?
+# Model experiments with TiMem 0.6.0
+
+For the redesigned write path and the week-long question replay, see the [current experiments](experiments.md).
 
 We separated perception from association. The first asks whether original pixels or audio can become searchable evidence. The second asks whether two observations should become part of the same history. All model calls ran locally. The SDK uses the same prompts across tasks and languages. Queries and answer keys never enter the models.
 

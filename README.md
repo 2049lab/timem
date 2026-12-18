@@ -30,6 +30,9 @@ Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic lab
 pip install timem-core
 ```
 
+For the changes on `main`, install from the checkout with `python -m pip install .`.
+**Use a new database.** The new index requires [replaying older sources](https://github.com/2049lab/timem/blob/main/docs/releasing.md#replay-an-older-journal).
+
 ```python
 from timem import Memory
 
@@ -38,7 +41,7 @@ with Memory() as m:
     m.add("Buy milk on the way home.", at="2025-05-03T09:05:00Z")
     m.add(stream="image", at="2025-05-03T09:25:00Z",
           data={"caption": "Riding lesson at Cedar Park. Holding the saddle."})
-    m.add("First solo lap at Cedar Park!", at="2025-05-10T17:00:00Z")
+    m.add("First solo riding lesson at Cedar Park!", at="2025-05-10T17:00:00Z")
 
     ride = m.memories("Cedar Park")[0]
     print(ride.overview)
@@ -52,7 +55,7 @@ May 03  09:00   chat  ─┐
         09:05   note   │    Buy milk                 separate memory
         09:25   photo ─┴──  Riding lesson            started
                               │
-May 10  17:00   diary ─────  First solo lap           changed
+May 10  17:00   diary ─────  First solo ride          changed
 ```
 
 The caption came from the caller. TiMem linked the three accounts using shared phrases and timing. The shopping reminder stayed separate. [Try a late photo and a corrected distance](https://github.com/2049lab/timem/blob/main/examples/evolution.py) or [read a real label with local OCR](https://github.com/2049lab/timem/blob/main/examples/local_ocr.py).
@@ -81,7 +84,7 @@ def record(model_dir, jpeg):
 | --- | --- |
 | A source arrives | A versioned original, the supplied annotations and any newly measured results. Request missing work with `want=`. |
 | A stream interprets it | One or more **segments** with locators and optional links to earlier evidence. |
-| The event takes shape | Related observations close in time share an **episode**. Later episodes can continue the same **memory**. SQLite stores membership and short excerpts on each write. |
+| The event takes shape | Related observations close in time share an **episode**. Later episodes can continue the same **memory**. Each write carries forward up to eight links to the original evidence. |
 | New evidence arrives | A new observation can mark a change. A correction revises the old observation. A tentative reading stays visible while `memory.current` points to the last supported episode. |
 | Someone asks | `m.memories("Cedar Park")` opens the stored histories. `m.recall(question)` picks passages across them for one question. Both accept `as_of=`. |
 
@@ -90,6 +93,35 @@ def record(model_dir, jpeg):
 **How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://github.com/2049lab/timem/blob/main/docs/processors.md) or a [local similarity scorer](https://github.com/2049lab/timem/blob/main/docs/bge.md). Overviews quote the evidence.
 
 **How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://github.com/2049lab/timem/blob/main/docs/architecture.md)
+
+## What happened at second 115?
+
+Two utterances come from one recording. A frame from the other track shows the result.
+The timecode tells TiMem which utterance to reopen. No topic or model is needed.
+
+```python
+from timem import Memory
+
+with Memory() as m:
+    mic = m.add(stream="audio", uri="lab.mp4",
+                at="2025-05-03T09:00:00Z", end="2025-05-03T09:02:00Z",
+                data={"chunks": [
+                    {"start": 0, "end": 10, "text": "Check the battery."},
+                    {"start": 110, "end": 120, "text": "Rotate the prism."},
+                ]})
+    m.add(stream="image", uri="lab.mp4", at="2025-05-03T09:01:55Z",
+          data={"caption": "A rainbow appears on the wall."})
+
+    answer = m.recall("rainbow", limit=2)
+    assert "Rotate the prism" in answer.overview
+    assert "battery" not in answer.overview
+    turn = next(link for link in answer.highlights if link.ref == mic)
+    assert turn.part == 1
+```
+
+The shared URI identifies the recording. TiMem never fetches it. The voice and frame
+can be read together without making a permanent claim about what caused the rainbow.
+[Try a sequence of changing measurements](https://github.com/2049lab/timem/blob/main/examples/sequence.py).
 
 ## A report arrives two hours late
 
@@ -177,17 +209,21 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 
 **Recognition made raw media searchable.** On 48 COCO photos, local Qwen3-VL-2B captions put the right image in the top five for **156 of 192** human descriptions. Whisper tiny put the right clip in the top five for **68 of 73** LibriSpeech quotes. With measurements alone both scored zero. [Photo protocol](https://github.com/2049lab/timem/blob/main/docs/visual.md) · [Speech protocol](https://github.com/2049lab/timem/blob/main/docs/speech.md)
 
-**Grouping depends on the model and the task.** We held the observations fixed and varied how TiMem linked them at write time. Higher pair F1 means a better balance of recovered links and false matches.
+**How much does memory contribute?** We replayed the same evidence through the previous
+SDK and this checkout. For text generation the reader and write-time model used
+DeepSeek. The answer prompt stayed fixed and the SDK’s write instructions changed. All figures are development results.
 
-| TiMem 0.6.0 · pair F1 | Rules | Qwen3-VL-2B | Qwen3-VL-4B |
-| --- | ---: | ---: | ---: |
-| Bilingual journal · episodes | 68.22% | 54.22% | **72.88%** |
-| Same journal · cross-day memories | 62.18% | 52.90% | **68.87%** |
-| IRC · first 120 messages | 25.64% | 22.95% | **26.90%** |
-| [IRC · remaining 271 messages](https://github.com/2049lab/timem/blob/main/docs/dialogue.md#after-freezing-the-sdk) | **23.29%** | 22.83% | 21.55% |
-| COCO · photo and next-day note | 34.98% | 34.91% | **35.54%** |
+| Task | Previous SDK | This checkout |
+| --- | ---: | ---: |
+| [EgoLifeQA](https://github.com/2049lab/timem/blob/main/docs/egolife.md) · all 500 questions, supplied captions and speech | 224/500 | 225/500 |
+| [Real video](https://github.com/2049lab/timem/blob/main/docs/realworld.md) · recover both tracks in five results, common recording URI | 2/125 | 19/125 |
+| [Photo and next-day note](https://github.com/2049lab/timem/blob/main/docs/revisit.md) · pair F1 | 35.29% | 76.74% |
+| [Synthetic journal](https://github.com/2049lab/timem/blob/main/docs/evaluation.md) · episode / cross-day pair F1 | 88.14% / 84.55% | 93.13% / 95.21% |
+| [2,400 hourly reports](https://github.com/2049lab/timem/blob/main/docs/retention.md) · states quoted in the overview | 1/4 | 4/4 |
 
-These are development runs with small samples. The 4B model recovered 71 more cross-day journal pairs and added 63 false matches. A one-minute gap scored 52.61% on the first 120 IRC messages. With the SDK frozen, 4B fell below rules on the remaining 271 messages. Start with captions and transcripts alone if a wrong link is costly. [Full comparison, failures and reproduction](https://github.com/2049lab/timem/blob/main/docs/model-evaluation.md)
+Fewer false photo links came with more missed pairs. On video, a nearest-frame
+baseline still had higher episode F1. The longer report overview costs more
+characters. [See all controls, failures and protocols](https://github.com/2049lab/timem/blob/main/docs/experiments.md).
 
 ### Earlier results with local rules
 
@@ -217,7 +253,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.get(ref)` · `m.versions(ref)` | Open an exact original or inspect its revisions. |
 | `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
 
-All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping events in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Upgrading from 0.5](https://github.com/2049lab/timem/blob/main/docs/releasing.md#upgrading-from-05)
+All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping segment intervals in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Replaying an older database](https://github.com/2049lab/timem/blob/main/docs/releasing.md#replay-an-older-journal)
 
 ## Before connecting an app
 

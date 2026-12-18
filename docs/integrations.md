@@ -1,6 +1,6 @@
 # Connect an application
 
-Install the `timem-core` distribution and import `timem`. Keep your app in charge of identity, permissions, upstream cursors and media files. Feed one authorized page at a time to a user-scoped `Memory` handle.
+Install the `timem-core` distribution and import `timem`. Keep your app in charge of identity, permissions, upstream cursors and media files. Feed one authorized page at a time to a user-scoped `Memory` handle. For an older SQLite format, [replay the original feed in a fresh database](releasing.md).
 
 ```python
 import json
@@ -59,10 +59,17 @@ clip = Change("audio", "session-7", 1, at="2025-01-01T08:00:00Z",
 with Memory(user="guide") as m:
     ref, = m.ingest([clip])
     assert m.get(ref).data["pending"] == {"acoustic": "unavailable"}
-    assert m.search("left")[0].ref == ref
+    turn = m.search("left")[0]
+    assert turn.ref == ref
+    assert (turn.interval[0] - turn.at).total_seconds() == 32
+    assert turn.interval[0] == turn.interval[1]
 ```
 
-Here the timed transcript already exists. The missing waveform prevents a level measurement. If the host grants raw access later, send a newer full change with the authorized bytes and the supplied transcript. The host controls identity, permissions, retention and revocation. Keep each independently revocable scope in its own database. Grouping uses the whole authorized user journal. A stream filter alone cannot protect a data source from other consumers of the file.
+The transcript already exists. The missing waveform prevents a level measurement. `turn.at` and `turn.end` cover the entire source. `turn.interval` locates the spoken words on the event clock. This cue has only a start, so both endpoints are the same. A processor can supply `Finding(..., span=(32, 34))` for a two-second passage. Offsets are in seconds relative to `event.at`.
+
+A separate track from this recording can use the same exact `uri` and its own source key. Eligible tracks can pair in `timeline` and `recall` when their evidence times line up. Use a stable recording identifier without credentials. Timing comes from each source. Access still requires authorization. [See the working example](sequences.md).
+
+If the host grants raw access later, send a newer full change with the authorized bytes and the supplied transcript. The host controls identity, permissions, retention and revocation. Keep each independently revocable scope in its own database. Grouping uses the whole authorized user journal. A stream filter alone cannot protect a data source from other consumers of the file.
 
 ## Keep each frame on its own clock
 
@@ -96,13 +103,36 @@ with Memory(user="reader") as m:
     assert m.get(revised).at == m.get(second).at
 ```
 
-Here each caption became available two seconds after capture. Set `observed_at` to the actual availability time in your feed. The `as_of` cutoff limits what was known then. The `start` filter selects events by capture time. All findings from one `Event` share its time interval. A `locator` only points into the original, even if it contains a timecode.
+Here each caption became available two seconds after capture. Set `observed_at` to the actual availability time in your feed. The `as_of` cutoff limits what was known then. The `start` filter selects events by capture time. Within a longer source, `start` and `end` filters use the evidence interval. All findings from one `Event` share its visibility boundary. The complete source must have ended and its revision must have been observed by `as_of`. A `locator` points into the original. To publish or correct a frame independently, keep its own source even if it shares a recording URI.
 
-Sending `deleted=True` preserves prior revisions for historical reads. For access revocation, the host must stop serving the affected scope, discard its projections and cached answers, and rebuild in isolation using only authorized originals. Keep the old journal inaccessible to that audience.
+Sending `deleted=True` preserves prior revisions for historical reads. `get` can still resolve an old revision. A historical cutoff is a time filter, never a permission check. For access revocation, stop serving the affected scope, isolate its journal, discard derived projections and cached answers, and rebuild in a fresh database from the remaining authorized originals. Apply the same retention policy to attachments, backups and exports.
 
 ## Return evidence
 
 `to_json` encodes stories, timelines, search results, traces and exact events as JSON strings with UTC timestamps. Stories include the overview, source references and episodes. For a small model prompt, send only `story.overview`. Its character budget does not limit the full serialized result. Keep references available for an authenticated drill-down. Segments retain turn locators and dependency links. Use `m.trace(segment)` for earlier evidence, then `m.get(ref)` for an original. Pass the same `as_of` to all three historical reads.
+
+A stored history from `memories()` has up to eight `highlights`. Each `Link` identifies a revision and a part. Resolve it against the returned segments before opening the original. A later tentative report can be visible alongside the last confirmed episode.
+
+```python
+from timem import Memory
+
+with Memory(user="reader") as m:
+    key = {"subject": "Gallery", "name": "door"}
+    confirmed = m.add(stream="sensor", data={**key, "value": "locked"})
+    m.add(stream="sensor", data={**key, "value": "open", "status": "uncertain"})
+    story = m.memories()[0]
+    assert story.current.segments[-1].ref == confirmed
+    parts = {s.link: s for ep in story.episodes for s in ep.segments}
+    for link in story.highlights:
+        segment = parts[link]
+        print(segment.interval, segment.locator, m.get(link.ref).data["value"])
+```
+
+The overview prioritizes the opening, the latest confirmed change, the latest supported reading and recent reports. A history page holds up to 1,000 segments, including the highlighted ones. Use `recall(question)` to reopen other details. Its `highlights` identify the excerpts selected for that question under the requested budget. The eight-link limit applies to the stored history.
+
+Use `episode.phase` to show when a history starts (`started`), continues (`continued`) or changes (`changed`). A pending or uncertain episode remains visible, while `story.current` points to the last supported episode when one exists. A question can span histories, so `recall` leaves `current` unset.
+
+If an optional model ran, `episode.interpretation` can include its judgment. A supported `same` decision can extend one occurrence across a long gap. `continued` suggests a later occurrence in the same history. `ongoing` leaves the usual timing rules in effect. The model may also propose `changed` or `uncertain`. Use the stored phase and the linked originals when displaying the result.
 
 A local Python worker can write these strings directly to a host process. Only expose results the caller may read. Even a summary may contain sensitive text. Check access before resolving a reference. A `Ref` identifies a revision and grants no permission.
 

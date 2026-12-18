@@ -104,9 +104,10 @@ def preview(points: Sequence[Point]) -> str:
     )
 
 
-def _parts(event: Event, stream: Stream, key: str) -> list[Finding]:
+def _parts(event: Event, stream: Stream, key: str, timeline: media._Timeline) -> list[Finding]:
     groups: dict[tuple[str | None, int], list[Point]] = defaultdict(list)
     missing = []
+    timed = []
     exchange = 0
     exchange_topic = None
     items = event.data[key]
@@ -124,23 +125,41 @@ def _parts(event: Event, stream: Stream, key: str) -> list[Finding]:
             elif topic is None and turn.get("role") in ("assistant", "tool"):
                 topic = exchange_topic
         who = turn.get("speaker") or turn.get("role")
+        offset = media._timecode(turn) if key == "chunks" or "seconds" in turn else ""
+        isolated = key == "chunks" and (
+            offset or turn.get("status") in ("pending", "uncertain")
+        )
+        points = [] if isolated else groups[topic, 0 if topic else exchange]
         for text, locator, fallback in _fragments(item, path):
+            locator += offset
             if not isinstance(text, str) or not text.strip():
                 missing.append(Finding(fallback, topic, locator, status="pending"))
                 continue
             text = text.strip()
-            points = groups[topic, 0 if topic else exchange]
             default = "section" if key == "sections" else _stage(text, not points, stream)
-            if "seconds" in turn:
-                locator += f" @ {turn['seconds']}s"
             points.append(
                 Point(turn.get("stage") or default, f"{who}: {text}" if who else text, locator)
             )
 
+        if isolated and points:
+            status = turn.get("status")
+            timed.append(
+                Finding(
+                    " · ".join(p.text for p in points),
+                    topic,
+                    path + offset,
+                    (*points, *timeline.during(turn)),
+                    status if status in ("pending", "uncertain") else "ready",
+                    span=media._span(turn),
+                )
+            )
+
     result = []
     for (topic, _), points in groups.items():
+        if not points:
+            continue
         result.append(Finding(preview(points), topic, f"$.{key}", tuple(points)))
-    return result + missing
+    return result + timed + missing
 
 
 def pending(event: Event, stream: Stream) -> Finding:
@@ -171,25 +190,32 @@ def _observation(data: dict, path: str) -> Finding:
     )
     return Finding(
         " ".join(p.text for p in points),
-        locator=data.get("locator", path + ".value"),
+        locator=data.get("locator", path + ".value" + media._timecode(data)),
         points=points,
         status=data.get("status", "ready"),
+        span=media._span(data),
     )
 
 
 def process(event: Event, stream: Stream) -> list[Finding]:
     """Keep original speech, observations and unresolved requests side by side."""
     data = event.data
-    additional = media.findings(stream.kind, data)
+    timeline = media._Timeline()
+    readings = []
     for i, note in enumerate(data.get("observations", [])):
-        additional.append(_observation(note, f"$.observations[{i}]"))
-    base = _base(event, stream)
+        reading = _observation(note, f"$.observations[{i}]")
+        readings.append(reading)
+        if reading.status == "ready":
+            at = note.get("start", note.get("seconds"))
+            timeline.mark(at, Point("observation", reading.text, reading.locator))
+    additional = media.findings(stream.kind, data, timeline) + readings
+    base = _base(event, stream, timeline)
     if additional and len(base) == 1 and base[0].status == "pending" and base[0].locator == "$":
         base = []
     return base + additional
 
 
-def _base(event: Event, stream: Stream) -> list[Finding]:
+def _base(event: Event, stream: Stream, timeline: media._Timeline) -> list[Finding]:
     kind, data = stream.kind, event.data
     key = {
         "chat": "messages",
@@ -207,7 +233,7 @@ def _base(event: Event, stream: Stream) -> list[Finding]:
     ):
         key = "messages"
     if key and key in data:
-        parts = _parts(event, stream, key)
+        parts = _parts(event, stream, key, timeline)
         if parts:
             return parts
     if kind in ("sensor", "activity", "event") and data.get("name") and "value" in data:
@@ -221,6 +247,9 @@ def _base(event: Event, stream: Stream) -> list[Finding]:
             Finding(
                 f"n={len(values)} min={min(values):g} mean={fmean(values):g} max={max(values):g} {unit}".rstrip(),
                 locator="$.samples",
+                points=tuple(media._steps(values, timeline, unit=unit))
+                if not any(k in data for k in ("hz", "threshold", "window"))
+                else (),
             )
         ]
     if kind in ("activity", "event") and data.get("name"):
@@ -252,6 +281,13 @@ def validate(finding: Finding) -> None:
         "uncertain",
     ):
         raise ValueError("expected a ready, uncertain or pending Finding")
+    if finding.span is not None and (
+        not isinstance(finding.span, tuple)
+        or len(finding.span) != 2
+        or not all(media._seconds(x) for x in finding.span)
+        or finding.span[0] > finding.span[1]
+    ):
+        raise ValueError("span must be an ordered pair of nonnegative seconds")
     if finding.topic is not None:
         label(finding.topic)
     for text in (finding.text, finding.locator):

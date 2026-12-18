@@ -1,5 +1,16 @@
 # Testing temporal memory
 
+Start with [current development results](experiments.md). The four protocols cover different parts of the same pipeline.
+
+| What is being tested? | Evidence and metric |
+| --- | --- |
+| [A week of first-person life](egolife.md) | 500 multiple-choice answers from captions and transcripts, graded against the answer key |
+| [Synchronized audio and video](realworld.md) | Three real recordings, 125 narration intervals and 49 sound intervals |
+| [Compression over 100 days](retention.md) | State coverage, exact evidence links and retrieval beyond the 1,000-segment page |
+| [Evolution across streams](evaluation.md) | Pair F1 over five historical snapshots and exact source revisions |
+
+## Earlier releases
+
 See [real model comparisons](model-evaluation.md) for image and speech retrieval, next-day associations, interleaved chat and two model sizes on the same synthetic journal.
 
 | Question | Data and protocol | 0.5.0 result |

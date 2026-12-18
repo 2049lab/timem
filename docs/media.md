@@ -12,7 +12,9 @@ A recording can have useful timing even if nobody has transcribed it.
 The example generates two tones, measures a quiet interval, and reuses
 operator-supplied subtitles. The names of the tones come from those subtitles.
 
-See [the model guide](models.md) for an optional local image captioner and [the speech guide](speech.md) for local transcription.
+For a local image captioner, see [models](models.md). For offline transcription,
+see [speech](speech.md). The [sequence example](sequences.md) shows how a
+timed turn can carry changes measured in that same recording.
 
 ## Try OCR without sending an image anywhere
 
@@ -59,13 +61,17 @@ with Memory(recognizers={"summary": model}) as m:
     ref = m.add(
         stream="video",
         uri="camera:trial",
+        at="2025-04-01T10:00:00Z",
+        end="2025-04-01T10:00:10Z",
         data={"subtitles": [{"start": 2, "end": 4, "text": "Open the valve."}]},
         want=("summary", "frames"),
     )
     data = m.get(ref).data
     assert data["summary"] == "Open the valve."
     assert data["pending"]["frames"] == "unavailable"
-    assert m.search("valve")[0].ref == ref
+    assert m.search("valve")[0].status == "ready"
+    pending, = m.search("frames")
+    assert pending.ref == ref and pending.status == "pending"
 ```
 
 Each key in `recognizers` names one output. Each function receives its declared
@@ -77,27 +83,83 @@ replace a built-in measurement.
 
 - Explicit `want` selects only those outputs and their dependencies. Registering a
   speech model alone never requests transcription.
-- Supplied values win. When a recognizer needs a transcript, complete lists of
-  `chunks`, `subtitles` or `segments` can supply the words without speech
-  recognition. Each item is a string or an object with `text`. The original
-  rows stay intact, including timecodes.
+- Supplied values win. A complete list of `chunks`, `subtitles` or `segments`
+  can satisfy a transcript dependency. Each row needs nonblank text as a
+  string or in `text` or `content`. A list with a pending or uncertain row
+  cannot substitute for a complete transcript. The original rows retain
+  their roles and timecodes.
 - Supply `caption`, `transcript`, `ocr`, `summary`, `labels`, `tags`, `subtitles`,
   `segments` or `annotations` for searchable results. For example,
   `{"annotations": [{"label": "valve", "seconds": 3}]}` produces a source
   locator. A timed row can use `start` and `end` in seconds. Add
   `"status": "uncertain"` to a tentative annotation. Other outputs
   remain in `m.get(ref).data` for [custom processors](processors.md).
-- Missing bytes, a missing decoder, or an unavailable recognizer leave
-  `data["pending"][name]` and a pending finding. A recognizer can return
-  `None` for an inconclusive result. `PermissionError` and `FileNotFoundError`
-  become `denied` and `missing`. A URI alone gives no evidence about which
-  condition applies. Cycles and other callback errors abort the write.
+
+### Check what remains unprocessed
+
+A URI alone preserves a source reference. With no usable interpretation, the
+built-in processor leaves a `pending` segment. When you explicitly request an
+output, check `m.get(ref).data.get("pending", {})` for failures by output name.
+A missing transcript can coexist with a ready measurement from the same clip.
+
+| What happened | Result |
+| --- | --- |
+| Requested bytes were never supplied | `unavailable` |
+| A recognizer raised `PermissionError` or `FileNotFoundError` | `denied` or `missing` |
+| A recognizer returned `None` or blank text | A pending result with an empty-output reason |
+| No recognizer or decoder could produce the result | A pending result with the reason |
+| A dependency cycle or another callback error occurred | The write rolls back |
+
+If the bytes are already stored, open the journal with the missing recognizer
+and call `m.update(ref, want=("transcript",), observed_at=...)`. Otherwise,
+include `content=raw_bytes` and any upstream data to keep. Empty recognition
+results are cached too. Change the recognizer version when its behavior
+changes. Reading the journal never starts recognition.
+
+## Match independent tracks of one recording
+
+Use the same stable `uri` for separate records extracted from one recording.
+Give each its own stream and source identity. Here the camera still falls
+inside the second spoken turn.
+
+```python
+from datetime import datetime, timedelta, timezone
+from timem import Memory
+
+start = datetime(2025, 4, 1, tzinfo=timezone.utc)
+second = timedelta(seconds=1)
+turns = [
+    {"start": 0, "end": 10, "text": "Prepare the lamp."},
+    {"start": 10, "end": 20, "text": "Open the shutter."},
+]
+with Memory() as m:
+    clip = m.add(stream="audio", source="speech", uri="capture:7",
+                 at=start, end=start + 20 * second, data={"chunks": turns})
+    still = m.add("Violet stripe", stream="image", source="frame-12",
+                  uri="capture:7", at=start + 12 * second)
+    episode, = m.recall("violet", limit=2).episodes
+    words, picture = episode.segments
+    assert words.ref == clip and picture.ref == still
+    assert words.text == "Open the shutter."
+    assert words.interval == (start + 10 * second, start + 20 * second)
+    assert words.at == start
+```
+
+`timeline()` and `recall()` can display a ready point alongside a covering
+interval in a different audio, transcript, video or image stream. They must
+share the user, recording URI and topic, including two absent topics. The
+interval includes its start and excludes its end. If intervals overlap, the
+earliest finish wins. A time match creates no citation or permanent merge.
+See [evidence intervals](processors.md) for custom spans and
+[architecture](architecture.md) for historical visibility.
 
 ## Local measurements
 
-With no explicit `want`, audio, image and video bytes select the first three
-outputs below. A sensor batch selects `motion`. Measurements are numeric
-evidence. They make no claim about speakers, objects or activities.
+With no explicit request, audio, image and video bytes normally select
+`acoustic`, `visual` and `frames` respectively. A registered captioner takes
+precedence for images without a text description. Sensor samples select
+`motion`. These measurements alone cannot identify speakers, objects or
+activities.
 
 | Output | Input | Measurement |
 | --- | --- | --- |
@@ -126,7 +188,9 @@ and only accepts pipe input. Some containers need seekable input. A failed
 decode leaves the request pending. Sampling can miss short events. Request
 `want=("changes",)` to compute both frame measurements and differences,
 or supply an ordered list of existing `visual` results as `data["frames"]`
-to compare a photo sequence without decoding it again.
+to compare a photo sequence without decoding it again. For a supplied pair
+of comparable frames, the processor can also index a difference without
+saving a separate `changes` array. See [sequence evidence](sequences.md).
 
 ```python
 from timem.media import motion

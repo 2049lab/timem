@@ -1,5 +1,6 @@
 """Exercise the local speech adapter without installing inference dependencies."""
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,14 @@ def model_dir(tmp_path):
     for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
         (tmp_path / name).write_bytes(b"fixture")
     return tmp_path
+
+
+def stub_whisper(model_dir, monkeypatch, transcribe):
+    engine = SimpleNamespace(
+        WhisperModel=lambda *a, **kw: SimpleNamespace(transcribe=transcribe)
+    )
+    monkeypatch.setattr("timem.media.import_module", {"faster_whisper": engine}.__getitem__)
+    return Recognizer.whisper(model_dir, version="tiny")
 
 
 def test_whisper_requires_local_files_before_importing_the_optional_runtime(
@@ -86,3 +95,84 @@ def test_transcription_consumes_audio_once_and_preserves_pending_and_supplied_te
         assert m.get(quiet).data["pending"]["transcript"] == "empty transcript"
         m.add(stream="audio", uri="asset:missing")
         assert calls == [b"voice", b"silence"]
+
+
+def test_cached_whisper_offsets_follow_each_recording_and_consumers_get_text(
+    model_dir, monkeypatch
+):
+    calls = []
+    summaries = []
+
+    def transcribe(file, **options):
+        calls.append(file.read())
+        return iter(
+            [
+                SimpleNamespace(start=0.0, end=1.5, text=" Open."),
+                SimpleNamespace(start=1.5, end=1.8, text=" "),
+                SimpleNamespace(start=2.0, end=2.75, text=" Willow."),
+            ]
+        ), None
+
+    def summarize(text):
+        summaries.append(text)
+        return "Overview"
+
+    asr = stub_whisper(model_dir, monkeypatch, transcribe)
+    assert asr.run(b"direct") == "Open. Willow."
+    models = {"transcript": asr, "summary": Recognizer("v1", summarize, ("transcript",))}
+    db = model_dir / "recordings.db"
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    # A previous text-only decode with the same version must not mask the offsets.
+    with Memory(db, recognizers={"transcript": Recognizer("tiny", lambda raw: "Legacy")}) as m:
+        m.add(
+            stream="audio", at=start - timedelta(days=1), content=b"same", want=("transcript",)
+        )
+    for day in range(2):
+        at = start + timedelta(days=day)
+        with Memory(db, recognizers=models) as memory:
+            ref = memory.add(
+                stream="audio",
+                at=at,
+                end=at + timedelta(seconds=3),
+                content=b"same",
+                want=("summary", "transcript"),
+            )
+            assert memory.get(ref).data == {
+                "transcript": "Open. Willow.",
+                "chunks": [
+                    {"start": 0.0, "end": 1.5, "text": "Open."},
+                    {"start": 2.0, "end": 2.75, "text": "Willow."},
+                ],
+                "summary": "Overview",
+            }
+            (part,) = memory.search("willow", start=at)
+            assert part.ref == ref and part.locator.startswith("$.chunks[1]")
+            assert part.interval == (at + timedelta(seconds=2), at + timedelta(seconds=2.75))
+    assert calls == [b"direct", b"same"]
+    assert summaries == ["Open. Willow."]
+
+
+def test_bad_offsets_keep_words_without_making_up_times_or_overwriting_chunks(
+    model_dir, monkeypatch
+):
+    def transcribe(file, **options):
+        return iter(
+            [
+                SimpleNamespace(start=float("nan"), end=2, text="Early"),
+                SimpleNamespace(start=2, end=3, text="bird"),
+            ]
+        ), None
+
+    asr = stub_whisper(model_dir, monkeypatch, transcribe)
+    with Memory(recognizers={"transcript": asr}) as m:
+        opts = dict(stream="audio", content=b"track", want=("transcript",))
+        event = m.get(m.add(**opts))
+        assert event.data["transcript"] == "Early bird"
+        assert event.data["chunks"] == [
+            {"text": "Early"},
+            {"start": 2, "end": 3, "text": "bird"},
+        ]
+        assert m.search("bird")[0].interval == (event.at, event.at)
+        supplied = [{"text": "Tentative", "status": "uncertain"}]
+        preserved = m.get(m.add(data={"chunks": supplied}, **opts))
+        assert preserved.data["chunks"] == supplied
