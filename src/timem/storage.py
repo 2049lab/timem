@@ -145,19 +145,21 @@ def append(db: sqlite3.Connection, item: Event) -> None:
     )
 
 
-def visible(db: sqlite3.Connection, user: str, cutoff: str) -> Iterable[Event]:
+def visible(
+    db: sqlite3.Connection, user: str, cutoff: str, *, stream: str | None = None
+) -> Iterable[Event]:
     # Rank before applying the tombstone and event-time filters. A moved source
     # must not reveal its superseded version while its new end lies in the future.
     rows = db.execute(
         """
         WITH heads AS (
           SELECT stream,source,max(version) AS version FROM events
-          WHERE user=? AND observed<=? GROUP BY stream,source
+          WHERE user=? AND observed<=? AND (? IS NULL OR stream=?) GROUP BY stream,source
         )
         SELECT e.* FROM events e JOIN heads USING (stream,source,version)
         WHERE user=? AND NOT deleted AND finish<=? ORDER BY finish,stream,source
     """,
-        (user, cutoff, user, cutoff),
+        (user, cutoff, stream, stream, user, cutoff),
     )
     return (event(row) for row in rows)
 

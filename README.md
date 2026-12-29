@@ -62,6 +62,10 @@ The caption came from the caller. TiMem linked the three accounts using shared p
 
 Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://github.com/2049lab/timem/blob/main/docs/releasing.md)
 
+The checkout also includes an [offline reader for possible goals](docs/directions.md). Replay a journal across different dates to see an attempt, a stated intention and a subsequent pause with each source attached. The [pursuit reader](docs/pursuits.md) follows a question as methods change. It reads new evidence independently, then compares it with prior attempts and counterexamples. The [period reader](docs/reflection.md) offers a second view of the same evidence.
+
+[Evidence discovery](docs/discovery.md) ranks recurring terms, changes and one-off intentions before a reader sees any text. It works offline and returns references within a character budget.
+
 ## Ask a question and check the evidence
 
 On `main`, a single [recall](https://github.com/2049lab/timem/blob/main/docs/reader.md) returns a dated overview and the excerpts behind it. A source can match even when the answer falls outside a short excerpt.
@@ -118,6 +122,10 @@ reuse existing transcripts, image descriptions and video shots. The
 covers eight input types. [Run the example](https://github.com/2049lab/timem/blob/main/examples/observations.py)
 to see how a late shipping label connects a note to an unnumbered receipt,
 and how a correction separates them again.
+
+For curated documents, [knowledge pages](docs/knowledge.md) keep each source
+version accessible through `m.knowledge()`. Aliases and backlinks help readers
+navigate a collection. Personal activity keeps its own evidence.
 
 ## Follow a week on the timeline
 

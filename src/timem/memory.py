@@ -18,6 +18,7 @@ from uuid import uuid4
 from . import assets, evolution, media, processors, retrieval, storage
 from .inference import Judge, Model
 from .inputs import TYPES, locate, normalize
+from .knowledge import KnowledgePage, pages
 from .model import (
     Change,
     Conflict,
@@ -698,6 +699,28 @@ class Memory:
         return self._select(
             query, topic, stream, start, end, as_of, limit, literal_only=literal
         )[0]
+
+    def knowledge(
+        self,
+        query: str = "",
+        *,
+        library: str | None = None,
+        user_id: str | None = None,
+        as_of: Time | None = None,
+        limit: int | None = None,
+    ) -> list[KnowledgePage]:
+        """Read explicitly curated documents and visible links at one journal cutoff."""
+        self = self._scope(user_id)
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if library is not None:
+            label(library)
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("limit must be a positive integer")
+        cutoff = stamp(_now() if as_of is None else as_of)
+        with self._transaction():
+            events = storage.visible(self._db, self._user, cutoff, stream="document/doc")
+            return pages(events, query, library, limit)
 
     def timeline(
         self,

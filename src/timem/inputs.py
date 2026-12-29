@@ -133,6 +133,18 @@ def _records(row: Row, kind: str) -> Iterator[dict]:
     yield {"source": {"item_id": item_id}, "at": row.get("occurred_at"), "content": content}
 
 
+def _document_purpose(row: Row) -> str | None:
+    """Use explicit routing information only. An ordinary designation takes priority."""
+    markers = [
+        obj["purpose"]
+        for obj in (row.get("source"), row.get("metadata"))
+        if isinstance(obj, dict) and "purpose" in obj
+    ]
+    if not markers:
+        return None
+    return "knowledge_base" if all(m == "knowledge_base" for m in markers) else "document"
+
+
 def _change(
     row: Row,
     entry: Row,
@@ -262,8 +274,28 @@ def _change(
             data["source"]["blob_id"] = label(ref["blob_id"])
     if "version" in row or version is not None:
         data["source"]["item_version"] = row.get("version", version)
-    if row.get("source"):
-        data["origin"] = row["source"]
+    origin = row.get("source")
+    if stream == "document/doc":
+        marker = _document_purpose(row)
+        if "entries" in row:
+            if len(row["entries"]) > 1 and isinstance(origin, dict):
+                # Segment-wide attributes cannot confer membership across documents.
+                origin = {
+                    k: v
+                    for k, v in origin.items()
+                    if k not in ("purpose", "library", "aliases", "related")
+                }
+                marker = None
+            if original is not None and version is not None:
+                specific = _document_purpose(original)
+                if specific is not None:
+                    marker = specific if marker in (None, specific) else "document"
+        if marker == "knowledge_base" and (not origin or isinstance(origin, dict)):
+            origin = {**(origin or {}), "purpose": marker}
+        elif isinstance(origin, dict) and origin.get("purpose") == "knowledge_base":
+            origin = {k: v for k, v in origin.items() if k != "purpose"}
+    if origin:
+        data["origin"] = origin
     for key in ("role", "speaker", "person_id"):
         if entry.get(key):
             data[key] = label(entry[key])
@@ -286,8 +318,8 @@ def normalize(
     if isinstance(rows, Mapping):
         if rows.get("user_id", user) != user:
             raise PermissionError("different input user")
-        # Traces can include the originals as well. Only use their clocks and
-        # versions. Never turn excluded material into extra searchable records.
+        # Traces can include the originals as well. Only use clocks, versions,
+        # file coordinates and explicit document purpose. Never turn excluded material into extra searchable records.
         if "segments" in rows:
             for item in _array(rows.get("items", []), "items"):
                 if item.get("user_id", user) != user:
