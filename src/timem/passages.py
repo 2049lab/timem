@@ -15,11 +15,12 @@ from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from numbers import Real
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 
 from .model import Time, stamp
-from .retrieval import _lexical, _terms, tokens
+from .retrieval import RankedCandidate, RetrievalPipeline, _lexical, _terms, tokens
 
 if TYPE_CHECKING:
     from .evidence import EvidencePolicy
@@ -491,6 +492,14 @@ class PassageIndex:
                 hits.setdefault(item, []).append(part)
         return [Hit(item, p[0], parts=tuple(p)) for item, p in hits.items()]
 
+    def _valid_chunk(self, item: str, revision: str, chunk: Any) -> bool:
+        entry = self._entries.get(item)
+        if entry is None or entry.revision != revision:
+            return False
+        source = entry.source
+        chunks = source.vector_lengths or source.parts
+        return type(chunk) is int and 0 <= chunk < len(chunks) and bool(chunks[chunk])
+
     def recall(
         self,
         query: str,
@@ -507,18 +516,31 @@ class PassageIndex:
         groups: Mapping[str, str] | None = None,
         policy: EvidencePolicy | None = None,
         trace: dict[str, Any] | None = None,
+        pipeline: RetrievalPipeline | None = None,
     ) -> list[Hit]:
         """Fuse evidence and optional vector hits, retaining one result per source.
 
         Pass only current, authorized fingerprints. The vector route can include
         sources without prepared text. Optional groups associate each original and
         reading for ranking only. Calibration belongs to the selected encoder.
+        Configure retrieval before evidence truncation via docs/retrieval-pipeline.md.
         """
         if self._closed:
             raise RuntimeError("Passage index is closed")
         selection = None
         if trace is not None:
             trace.clear()
+        if pipeline is None:
+            pipeline = RetrievalPipeline()
+        if not isinstance(pipeline, RetrievalPipeline):
+            raise TypeError("Expected a RetrievalPipeline")
+        if pipeline.candidates is not None or pipeline.reorders:
+            if exact:
+                raise ValueError("Custom strategies require evidence retrieval")
+            if policy is None:
+                from .evidence import EvidencePolicy
+
+                policy = EvidencePolicy()
         if policy is not None and not exact:
             from .evidence import Selection
 
@@ -534,6 +556,20 @@ class PassageIndex:
             scope = allowed.copy()
         else:
             scope = {i: r for i, r in allowed.items() if i in versions}
+        candidate_ranks = {}
+        if pipeline.candidates is not None:
+            visible = {
+                item: revision
+                for item, revision in scope.items()
+                if self._revisions.get(item) == revision and item in self._entries
+            }
+            if not visible:
+                return []
+            shortlist = pipeline.shortlist(term, visible)
+            if not shortlist:
+                return []
+            scope = {item: scope[item] for item in shortlist}
+            candidate_ranks = {item: i for i, item in enumerate(shortlist, 1)}
         groups = groups or {}
         depth = limit * 2 if groups else limit
 
@@ -543,6 +579,7 @@ class PassageIndex:
             timeout = _COLD_TIMEOUT if self._cold else _TIMEOUT
         if (
             vectors is not None
+            and pipeline.recall == "hybrid"
             and scope
             and not exact
             and semantic_query(term)
@@ -554,7 +591,9 @@ class PassageIndex:
                     self._pool = ThreadPoolExecutor(1, thread_name_prefix="timem-query")
                 executor = self._pool
             deadline = monotonic() + timeout
-            task = executor.submit(_vector_hits, vectors, term, scope, depth, deadline)
+            # A backend may mutate or retain its input after a timeout. Keep
+            # the authorization snapshot used for validation private.
+            task = executor.submit(_vector_hits, vectors, term, scope.copy(), depth, deadline)
             self._inflight = task
             self._cold = False
         if selection:
@@ -578,29 +617,65 @@ class PassageIndex:
         # may supply a vector location for the selected text evidence.
         hits: dict[str, Hit] = {}
         scores: dict[str, float] = {}
+        text_ranks = {}
         for hit in text:
             key = groups.get(hit.item, hit.item)
             if key not in hits:
                 hits[key] = hit
                 scores[key] = 1 / (_RRF + len(hits))
-        seen = set()
-        for row in rows:
-            item, value = row["item"], row["score"]
+                if pipeline.reorders:
+                    text_ranks[key] = len(hits)
+        vector_ranks: dict[str, int] = {}
+        for raw in rows:
+            row = dict(raw)
+            item, value = row.get("item"), row.get("score")
+            if type(item) is not str or item not in scope:
+                continue
+            if isinstance(value, bool) or not isinstance(value, Real):
+                continue
+            score = float(value)
             key = groups.get(item, item)
             if (
-                item not in scope
-                or key in seen
+                key in vector_ranks
+                or type(row.get("version")) is not int
                 or row["version"] != versions[item]
-                or not math.isfinite(value)
-                or value < minimum
+                or (selection and not self._valid_chunk(item, scope[item], row.get("chunk")))
+                or not math.isfinite(score)
+                or score < minimum
             ):
                 continue
-            minimum = max(minimum, value - margin)
-            seen.add(key)
+            minimum = max(minimum, score - margin)
+            vector_ranks[key] = len(vector_ranks) + 1
             if key not in hits:
                 hits[key] = Hit(item, None, row)
             elif hits[key].item == item:
                 hits[key] = replace(hits[key], vector=row)
-            scores[key] = scores.get(key, 0.0) + 1 / (_RRF + len(seen))
+            scores[key] = scores.get(key, 0.0) + 1 / (_RRF + len(vector_ranks))
         ordered = [hits[i] for i in sorted(scores, key=scores.__getitem__, reverse=True)]
-        return selection.finish(ordered, self._entries, scope) if selection else ordered[:limit]
+        if selection is None:
+            return ordered[:limit]
+        if not pipeline.reorders:
+            return selection.finish(ordered, self._entries, scope)
+
+        fusion_ranks = {hit.item: i for i, hit in enumerate(ordered, 1)}
+
+        def reorder(eligible: list[Hit]) -> list[Hit]:
+            # Resolve only original, post-filter hits. A callback cannot supply
+            # a citation, revive a filtered view or alter any evidence range.
+            by_id = {hit.item: hit for hit in eligible}
+            records = []
+            for item in by_id:
+                group = groups.get(item, item)
+                records.append(
+                    RankedCandidate(
+                        item,
+                        self._entries[item].order[0],
+                        candidate_ranks.get(item),
+                        text_ranks.get(group),
+                        vector_ranks.get(group),
+                        fusion_ranks[item],
+                    )
+                )
+            return [by_id[item] for item in pipeline.order(term, records)]
+
+        return selection.finish(ordered, self._entries, scope, reorder=reorder)

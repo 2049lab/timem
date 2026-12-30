@@ -110,7 +110,14 @@ _FINDINGS = _cue(
     r"compared|comparison|conclusion|found|results?|findings",
 )
 _RECALL = _cue(
+    r"(?:检索|搜索|查询)(?:测试|联调)|(?:复述|转述)(?:原话|原问题|问题)|"
+    r"(?:已完成|已执行)(?:检索|查询|搜索)|(?:检查|评估)(?:返回|搜索|查询|检索)的?(?:结果|排名|会话)|"
+    r"(?:之前|此前|上次|先前|历史).{0,8}(?:交流|聊天|会话|对话|讨论|记录).{0,8}(?:找|查|搜|检索|回溯)|"
+    r"(?:上次|上回|之前|此前|先前)(?:关于|有关|的)[^。！？\n]{1,48}(?:对话|讨论|会话|聊天)|"
+    r"(?:调取|搜索?|查找|查了|回顾|翻看).{0,12}(?:历史|聊天记录)|"
     r"(?:还|你|是否)记得|记不记得|(?:找|查|搜|翻).{0,48}(?:(?:上次|之前|原来)的|的原|的聊天)(?:对话|讨论|会话|记录)",
+    r"(?:search|retrieval|lookup) test|repeat the original question|completed (?:the )?(?:query|search|lookup)|"
+    r"(?:previous|last) (?:conversation|discussion|chat|thread) (?:about|on)|"
     r"do you (?:still )?remember|can you recall|find (?:our|the) (?:last|previous) .{0,48}(?:chat|discussion|thread)",
 )
 _CONTEXT = {
@@ -224,9 +231,17 @@ class ContextIntent:
             return 0
         return self._focus(text)[0]
 
+    def looks_back(self, text: str) -> bool:
+        """A reference to prior work is weaker than its source in a continuation."""
+        return (
+            self.intent == "continue"
+            and _Text(text).has(_RECALL)
+            and not _Text(self.query).has(_RECALL)
+        )
+
     def _focus(self, text: str) -> tuple[int, bool]:
         evidence = _Text(text)
-        lookup = self.intent == "continue" and evidence.has(_RECALL)
+        lookup = self.looks_back(text)
         if lookup:
             if not re.search(r"[\n.!?。！？;；]", text.rstrip(" \n.!?。！？;；")):
                 return 0, True
@@ -286,6 +301,13 @@ class ContextIntent:
             if not cues and lookup:
                 return 0
             value += int(turns > 1) + int(roles > 1)
+            if kind == "session":
+                # A single prompt may list every desired section of a report.
+                # Give a real exchange the weight of one additional work cue.
+                if roles > 1 and not lookup:
+                    cues += 1
+                else:
+                    cues = min(cues, 1)
         if not cues and title and kind in _CONTEXT:
             value += int(any(map(_Text(title).has, _CONTEXT[kind])))
         return value + 3 * cues

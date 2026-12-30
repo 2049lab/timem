@@ -348,6 +348,20 @@ chunk order if the vector partition differs from the text partition. When
 `Hit.paired` is true, both original turns are needed to establish the match.
 For continuation, a full topic match can occur in any word order or across an
 immediate prompt and response. The budget reserves both required spans.
+
+For keyword topics mixing Han characters and Latin words, spaces at script
+boundaries are optional. For example, both “草原 UV” and “草原UV” match
+“草原UV怎么防护”, but neither matches “草原 SUV” or “草原 /UV/log”.
+A non-phrase match needs all words within 180 code points of one passage,
+or a cited prompt and its immediate answer for continuation. A heading alone
+cannot displace a matching exchange. A vector score can contribute to the
+ranking of these matches but cannot supply a missing word. Session continuation
+prefers evidence of progress in a conversation over lookup requests or a list
+of desired report sections in a single prompt. Repeated openings are spaced
+apart before truncation without treating distinct replies as copies. Continuation
+shares a small evidence budget across results, carrying unused space forward and
+keeping both anchors of a split match together whenever they fit.
+
 The selector uses bounded lexical rules in English and Chinese. It cannot infer
 a topic from an unqualified request to resume, or establish that a passage
 answers the question. For exact identifiers use the literal search interface.

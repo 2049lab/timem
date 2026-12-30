@@ -24,6 +24,8 @@ A message records a plan. A photo shows the first attempt. A diary entry a week 
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
+[Compose retrieval pipelines](docs/retrieval-pipeline.md) with a data-only strategy profile or trusted application callbacks.
+
 ## Try it
 
 ```sh

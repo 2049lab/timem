@@ -7,10 +7,10 @@ import unicodedata
 from dataclasses import dataclass, replace
 from heapq import nlargest
 from time import monotonic
-from typing import Any, Iterable, Mapping, NamedTuple
+from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from .intent import ContextIntent
-from .passage_query import PassageQuery, QuestionTerms, excerpt_of
+from .passage_query import MAX_TOPIC_SPAN, PassageQuery, QuestionTerms, excerpt_of
 from .passages import Hit, Source, _Entry
 
 
@@ -124,6 +124,7 @@ class _Candidate(NamedTuple):
     state: int
     forward: bool
     support: int = 0
+    opening: str = ""
 
     def repeats(self, other):
         if (
@@ -163,6 +164,8 @@ class _Candidate(NamedTuple):
     @property
     def pattern(self):
         """Space out repeated session excerpts without asserting they are copies."""
+        if self.opening:
+            return self.strength, self.state, self.opening
         if self.located:
             text = re.sub(r"\d+", "#", self.excerpt.casefold())
             if len(text) >= 12:
@@ -295,6 +298,24 @@ def _with_copies(winner, group):
     return replace(winner.hit, copies=tuple(c.hit.item for c in group if c is not winner))
 
 
+def _diversify(candidates: list[_Candidate]) -> None:
+    """Reserve a place for each distinct discussion before filling from repeats."""
+    first = {}
+    for candidate in candidates:
+        first.setdefault(candidate.pattern, candidate.hit.item)
+    if len(first) == len(candidates):
+        return
+    leaders = set(first.values())
+    if any(c.opening for c in candidates):
+        # A repeated opening can have a different answer. Space the results
+        # apart within the same relevance tier, never merge their receipts.
+        candidates.sort(key=lambda c: (c.strength, c.hit.item in leaders), reverse=True)
+    else:
+        candidates.sort(
+            key=lambda c: (c.strength, c.affinity, c.state, c.hit.item in leaders), reverse=True
+        )
+
+
 def _ranked(groups, options):
     """Within a relevance tier retain the provider's fused (or dated) order."""
     result = []
@@ -310,22 +331,26 @@ def _ranked(groups, options):
     else:
         result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
     if options.rerank and options.deduplicate:
-        # Keep the leading occurrence and fill spare slots in the original
-        # order. A different amount or date must retain its own receipt.
-        first = {}
-        for c in result:
-            first.setdefault(c.pattern, c.hit.item)
-        leaders = set(first.values())
-        if len(leaders) < len(result):
-            result.sort(
-                key=lambda c: (c.strength, c.affinity, c.state, c.hit.item in leaders),
-                reverse=True,
-            )
+        _diversify(result)
     return [_with_copies(c, groups[c.identity]) for c in result]
 
 
 _MAX_PARTS = 8
 _MAX_WINDOW = 480
+
+
+def _continuity(source: Source, matches) -> tuple[str, int]:
+    """Count independently worded turns supporting the topic, not session length."""
+    turns = {}
+    for _, index, _ in matches:
+        turn = source.turns[index]
+        if turn and turn.id not in turns:
+            text = " ".join(source.parts[index][:128].casefold().split())
+            turns[turn.id] = re.sub(r"\d+", "#", text)[:32]
+            if len(turns) >= _MAX_PARTS:
+                break
+    opening = next(iter(turns.values()), "")
+    return opening if len(opening) >= 12 else "", max(0, len(set(turns.values())) - 1)
 
 
 def _identity(source: Source, index: int):
@@ -369,7 +394,7 @@ def _bounds(text: str, remaining: int, span: tuple[int, int] | None) -> tuple[in
     return start, start + size
 
 
-def _paired_ranges(hit: Hit, source: Source, query: PassageQuery, remaining: int):
+def _paired_ranges(hit: Hit, source: Source, query: PassageQuery, remaining: int, total: int):
     head, reply = hit.parts
     left, right = source.parts[head], source.parts[reply]
     needed = [cue.search(right) for cue in query.cues if not cue.search(left)]
@@ -378,6 +403,7 @@ def _paired_ranges(hit: Hit, source: Source, query: PassageQuery, remaining: int
     focus = min(m.start() for m in needed), max(m.end() for m in needed)
     required = focus[1] - focus[0]
     first = hit.span[1] - hit.span[0]
+    remaining = min(total, max(remaining, required + first))
     if required + first > remaining or required > _MAX_WINDOW:
         return ()
     left_size = min(remaining - required, max(remaining // 2, first, remaining - len(right)))
@@ -387,13 +413,23 @@ def _paired_ranges(hit: Hit, source: Source, query: PassageQuery, remaining: int
 
 
 def _budget(
-    hits: list[Hit], entries: Mapping[str, _Entry], remaining: int, query: PassageQuery
+    hits: list[Hit],
+    entries: Mapping[str, _Entry],
+    total: int,
+    query: PassageQuery,
+    *,
+    share: bool = False,
 ) -> list[Hit]:
     """Cut on evidence boundaries, centering a clipped passage on its exact cue."""
     result = []
-    for hit in hits:
-        if remaining <= 0:
+    for position, hit in enumerate(hits):
+        if total <= 0:
             break
+        remaining = total
+        if share:
+            # Unused characters roll forward. Never split a mandatory anchor.
+            required = hit.span[1] - hit.span[0] if hit.span else 1
+            remaining = min(total, max(required, total // (len(hits) - position)))
         if hit.part is None:
             # Vector chunk coordinates can use a different partition from lexical parts.
             source = entries[hit.item].source
@@ -406,23 +442,31 @@ def _budget(
             end = min(remaining, _MAX_WINDOW, size)
             if end:
                 result.append(replace(hit, ranges=((chunk, 0, end),)))
-                remaining -= end
+                total -= end
             continue
         source = entries[hit.item].source
         if hit.paired:
-            pair = _paired_ranges(hit, source, query, remaining)
+            pair = _paired_ranges(hit, source, query, remaining, total)
             if pair:
                 result.append(replace(hit, ranges=pair))
-                remaining -= sum(end - start for _, start, end in pair)
+                total -= sum(end - start for _, start, end in pair)
             continue
         ranges = []
         for i in hit.parts:
             span = hit.span if i == hit.part else None
             if remaining < 1 or (span and remaining < min(span[1] - span[0], _MAX_WINDOW)):
                 break
-            start, end = _bounds(source.parts[i], remaining, span)
+            size = remaining
+            if share and span and len(hit.parts) > 1:
+                # Reserve only useful space for the supporting turn. A repeated
+                # keyword alone should never displace the primary evidence.
+                reply = source.parts[hit.parts[1]]
+                if not query.phrase.fullmatch(reply.strip()):
+                    size = max(remaining // 2, span[1] - span[0], remaining - len(reply))
+            start, end = _bounds(source.parts[i], size, span)
             ranges.append((i, start, end))
             remaining -= end - start
+            total -= end - start
         if ranges:
             result.append(replace(hit, parts=tuple(r[0] for r in ranges), ranges=tuple(ranges)))
     return result
@@ -471,13 +515,7 @@ class Selection:
     def _exchange(self, source: Source):
         """Accept a split cue only in an immediate, fully cited question/reply pair."""
         cues = self.query.cues
-        if (
-            self.task.intent != "continue"
-            or self.query.question
-            or len(cues) < 2
-            or not source.raw
-            or not source.turns
-        ):
+        if len(cues) < 2:
             return
         for i, turn in enumerate(source.turns[:-1]):
             other = source.turns[i + 1]
@@ -488,16 +526,19 @@ class Selection:
                 or turn.role == other.role
                 or turn.role == "assistant"
                 or other.role == "user"
-                or other.offset
+                or other.offset >= _MAX_WINDOW
             ):
                 continue
             left, right = source.parts[i : i + 2]
             found = [cue.search(left) for cue in cues]
-            if not found[0] or not all(m or cue.search(right) for cue, m in zip(cues, found)):
+            if not any(found) or all(found):
+                continue
+            reply = [cue.search(right) for cue, match in zip(cues, found) if not match]
+            if not all(reply) or other.offset + max(m.end() for m in reply) > _MAX_WINDOW:
                 continue
             start = min(m.start() for m in found if m)
             end = max(m.end() for m in found if m)
-            if end - start <= 180:
+            if end - start <= MAX_TOPIC_SPAN:
                 yield ((1.5, 1, 0, True, self.task.focus(right), 0, -i), i, (1.5, start, end))
 
     def _match(self, key: str, source: Source, at: str) -> _Candidate | None:
@@ -526,11 +567,16 @@ class Selection:
                 tie,
             )
             matches.append((rank, i, span))
-        split = not matches
-        if split:
-            matches.extend(self._exchange(source))
-            if not matches:
-                return None
+        # A heading cannot suppress the conversation that supports it.
+        split = False
+        if self.task.intent == "continue" and not q and source.raw and source.turns:
+            located_matches = [m for m in matches if source.turns[m[1]]]
+            if located_matches:
+                matches = located_matches
+            elif exchange := list(self._exchange(source)):
+                matches, split = exchange, True
+        if not matches:
+            return None
         rank, head, span = max(matches)
         strength, _, revision, located, *_ = rank
         title = source.title
@@ -561,6 +607,14 @@ class Selection:
                 additional = [head + 1]
             else:
                 additional.extend(neighbors)
+                # Once the topic has a verbatim, non-path anchor, exact directory
+                # references can support the same work. A path alone never qualifies.
+                if self.task.intent == "continue" and query.component:
+                    additional.extend(
+                        i
+                        for i, part in enumerate(source.parts)
+                        if i != head and source.turns[i] and query.component.search(part)
+                    )
                 additional.sort(key=lambda i: self.task.focus(source.parts[i]), reverse=True)
         turns = {}
         parts = []
@@ -577,8 +631,9 @@ class Selection:
         support = 0
         if len(turns) > 1 and self.policy.rerank:
             support = min(len(turns), 3) - 1 + int(roles > 1)
+        evidence = "\n".join(source.parts[i][:_MAX_WINDOW] for i in parts)
         affinity = self.task.score(
-            "\n".join(source.parts[i][:_MAX_WINDOW] for i in parts),
+            evidence,
             title=title,
             context_types=source.context_types,
             raw=source.raw,
@@ -590,8 +645,17 @@ class Selection:
             return None
         # A continuation needs all cues, which may occur in another order or
         # across a verified exchange. An exact repetition gets no phrase bonus.
+        opening = ""
         if self.policy.rerank and self.task.intent == "continue" and not q and strength >= 1.5:
             strength = 3
+            if located:
+                opening, continuity = _continuity(source, matches)
+                if self.task.looks_back(evidence):
+                    # Repeated mentions of the requested history in a lookup
+                    # report should not simulate progress on the work itself.
+                    affinity = min(affinity, 2)
+                elif affinity:
+                    affinity += continuity
         key_parts = _identity(source, head) if self.policy.deduplicate else None
         hit = Hit(key, head, parts=tuple(parts), span=span[1:], paired=split)
         return _Candidate(
@@ -608,6 +672,7 @@ class Selection:
             state,
             forward,
             support,
+            opening,
         )
 
     def text(self, sources: Iterable[tuple[str, Source, str]]) -> list[Hit]:
@@ -632,7 +697,12 @@ class Selection:
             copies = {}
 
             def trim():
-                retained = nlargest(depth, representatives.values(), key=rank)
+                if self.task.intent == "continue" and self.policy.rerank:
+                    retained = sorted(representatives.values(), key=rank, reverse=True)
+                    _diversify(retained)
+                    retained = retained[:depth]
+                else:
+                    retained = nlargest(depth, representatives.values(), key=rank)
                 representatives.clear()
                 representatives.update((c.identity, c) for c in retained)
                 for key in list(copies):
@@ -665,7 +735,12 @@ class Selection:
         return [c.hit for c in top]
 
     def finish(
-        self, hits: list[Hit], entries: Mapping[str, _Entry], scope: Mapping[str, str]
+        self,
+        hits: list[Hit],
+        entries: Mapping[str, _Entry],
+        scope: Mapping[str, str],
+        *,
+        reorder: Callable[[list[Hit]], list[Hit]] | None = None,
     ) -> list[Hit]:
         groups = {}
         semantic = []
@@ -673,8 +748,11 @@ class Selection:
         for hit in hits:
             if hit.item not in self.pool:
                 entry = entries.get(hit.item)
-                if (q and (q.codes or q.current or q.history)) or (
-                    isinstance(q, QuestionTerms) and q.quantity
+                # A vector score alone cannot establish a mixed-script identifier.
+                if (
+                    self.query.mixed
+                    or (q and (q.codes or q.current or q.history))
+                    or (isinstance(q, QuestionTerms) and q.quantity)
                 ):
                     continue
                 if not entry or entry.revision != scope.get(hit.item):
@@ -708,16 +786,27 @@ class Selection:
                 )
         if q:
             selected = _question_results(
-                self.query, groups, self.limit, self.policy, self.trace
+                self.query,
+                groups,
+                len(hits) if reorder is not None else self.limit,
+                self.policy,
+                self.trace,
             )
         else:
             ranked = _ranked(groups, self.policy)
-            selected = ranked[: self.limit]
+            selected = ranked if reorder is not None else ranked[: self.limit]
             if self.trace is not None:
                 for hit in ranked:
                     self.trace["pool"][hit.item]["reason"] = "limit"
+        candidates = selected + semantic
+        if reorder is not None:
+            candidates = reorder(candidates)
         selected = _budget(
-            (selected + semantic)[: self.limit], entries, self.policy.max_chars, self.query
+            candidates[: self.limit],
+            entries,
+            self.policy.max_chars,
+            self.query,
+            share=self.task.intent == "continue",
         )
         if self.trace is not None:
             for i, hit in enumerate(selected, 1):

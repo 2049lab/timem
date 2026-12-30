@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from heapq import heapify, heapreplace
 
 
 def _cue(word, *, identifier=False):
@@ -242,6 +243,45 @@ class EnglishQuestion:
         return best
 
 
+_TOPIC_PART = re.compile(r"[\u3400-\u9fff]+|[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*")
+MAX_TOPIC_SPAN = 180
+
+
+def _mixed_words(term: str) -> tuple[str, ...]:
+    # Leave punctuation, URLs and literal identifiers to their existing paths.
+    if not re.search(r"[\u3400-\u9fff]", term) or not re.search("[a-zA-Z]", term):
+        return ()
+    words = tuple(_TOPIC_PART.findall(term))
+    return words if "".join(words) == "".join(term.split()) else ()
+
+
+def _topic_cue(word: str) -> re.Pattern[str]:
+    if not word.isascii():
+        return _cue(word)
+    # A script boundary is sufficient. A longer identifier or path is not.
+    return re.compile(
+        r"(?<![a-z0-9_/\\])(?<![a-z0-9][.-])"
+        + re.escape(word)
+        + r"(?![a-z0-9_/\\]|[.-][a-z0-9])",
+        re.IGNORECASE | re.ASCII,
+    )
+
+
+def _topic_span(text, cues, matches):
+    """Advance only the earliest cue until all are close enough to cite together."""
+    positions = [(match.start(), i) for i, match in enumerate(matches)]
+    heapify(positions)
+    end = max(match.end() for match in matches)
+    while end - positions[0][0] > MAX_TOPIC_SPAN:
+        start, i = positions[0]
+        match = cues[i].search(text, start + 1)
+        if not match:
+            return None
+        heapreplace(positions, (match.start(), i))
+        end = max(end, match.end())
+    return 2, positions[0][0], end
+
+
 class PassageQuery:
     """Locate the actual scalars to quote. Never rewrite indexed text or identifiers."""
 
@@ -256,6 +296,20 @@ class PassageQuery:
                 self.question = QuestionTerms(term)
         elif _ENGLISH_QUESTION.search(term) and _ID.search(term):
             self.question = EnglishQuestion(term)
+        mixed = _mixed_words(term) if not self.question else ()
+        self.mixed = bool(mixed)
+        self.component = None
+        if mixed:
+            self.words = tuple(dict.fromkeys(mixed))
+            self.cues = tuple(map(_topic_cue, self.words))
+            pieces = [_topic_cue(mixed[0]).pattern]
+            path = [re.escape(mixed[0])]
+            for left, right in zip(mixed, mixed[1:]):
+                pieces.append(r"[ \t]+" if left.isascii() == right.isascii() else r"[ \t]*")
+                path.extend((pieces[-1], re.escape(right)))
+                pieces.append(_topic_cue(right).pattern)
+            self.phrase = re.compile("".join(pieces), re.I | re.ASCII)
+            self.component = re.compile(r"[/\\]" + "".join(path) + r"[/\\]", re.I | re.ASCII)
         self.near = None
         if re.fullmatch(r"[\u3400-\u9fff]{2,8}", term):
             # Preserve every character, in order and within one statement. A lexical
@@ -292,6 +346,8 @@ class PassageQuery:
             matches.append(match)
         if match := self.phrase.search(text):
             return 3, *match.span()
+        if self.mixed:
+            return _topic_span(text, self.cues, matches)
         return 2, min(m.start() for m in matches), max(m.end() for m in matches)
 
 

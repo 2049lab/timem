@@ -8,8 +8,10 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, timedelta
 from itertools import zip_longest
+from types import MappingProxyType
 from typing import (
     Any,
     Callable,
@@ -913,3 +915,88 @@ def summarize(
         overview.append(prefix + text)
     short = len(passages) < len(rows) or any(p.truncated for p in passages)
     return "\n".join(overview), short, tuple(passages)
+
+
+@dataclass(frozen=True)
+class RankedCandidate:
+    """Source ranks for a trusted strategy. Never expose mutable hits or citations."""
+
+    item: str
+    at: str
+    candidate_rank: int | None
+    text_rank: int | None
+    vector_rank: int | None
+    fusion_rank: int
+
+
+def _checked_ids(ids: Iterable[str], visible: Collection[str]) -> list[str]:
+    if isinstance(ids, (str, bytes, Mapping, set, frozenset)) or not isinstance(ids, Iterable):
+        raise ValueError("Expected an ordered sequence of source IDs")
+    seen: dict[str, None] = {}
+    for item in ids:
+        if type(item) is not str or item not in visible or item in seen:
+            raise ValueError("Unknown or duplicate source ID")
+        seen[item] = None
+    return list(seen)
+
+
+@dataclass(frozen=True)
+class RetrievalPipeline:
+    """Compose passage retrieval per request. See docs/retrieval-pipeline.md."""
+
+    recall: str = "hybrid"
+    ranking: str = "default"
+    candidates: Callable[[str, Mapping[str, str]], Iterable[str]] | None = None
+    ranker: Callable[[str, tuple[RankedCandidate, ...]], Iterable[str]] | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.recall) is not str or self.recall not in ("hybrid", "text"):
+            raise ValueError("Unknown recall strategy")
+        if type(self.ranking) is not str or self.ranking not in ("default", "fusion", "recent"):
+            raise ValueError("Unknown ranking strategy")
+        for strategy in (self.candidates, self.ranker):
+            if strategy is not None and not callable(strategy):
+                raise ValueError("Expected callable strategy")
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, str]) -> RetrievalPipeline:
+        """Only built-in strategies may be selected by data."""
+        if not isinstance(config, Mapping) or set(config) - {"recall", "ranking"}:
+            raise ValueError("Expected a retrieval strategy object")
+        return cls(
+            recall=config.get("recall", "hybrid"), ranking=config.get("ranking", "default")
+        )
+
+    @classmethod
+    def from_json(cls, value: str) -> RetrievalPipeline:
+        def unique(pairs):
+            fields = dict(pairs)
+            if len(fields) != len(pairs):
+                raise ValueError("Duplicate retrieval field")
+            return fields
+
+        if type(value) is not str or len(value) > 1024:
+            raise ValueError("Expected a small JSON strategy object")
+        return cls.from_config(json.loads(value, object_pairs_hook=unique))
+
+    @property
+    def reorders(self) -> bool:
+        return self.ranking != "default" or self.ranker is not None
+
+    def shortlist(self, term: str, visible: dict[str, str]) -> list[str]:
+        if self.candidates is None:
+            return list(visible)
+        return _checked_ids(self.candidates(term, MappingProxyType(visible)), visible)
+
+    def order(self, term: str, rows: list[RankedCandidate]) -> list[str]:
+        if self.ranking == "recent":
+            rows.sort(key=lambda row: row.at, reverse=True)
+        elif self.ranking == "fusion":
+            rows.sort(key=lambda row: row.fusion_rank)
+        if self.ranker is None:
+            return [row.item for row in rows]
+        visible = {row.item for row in rows}
+        items = _checked_ids(self.ranker(term, tuple(rows)), visible)
+        if len(items) != len(visible):
+            raise ValueError("Expected one rank for every candidate")
+        return items
