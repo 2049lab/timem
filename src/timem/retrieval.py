@@ -10,7 +10,17 @@ import unicodedata
 from collections import Counter
 from datetime import date, timedelta
 from itertools import zip_longest
-from typing import Any, Callable, Iterable, Iterator, Optional
+from typing import (
+    Any,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Optional,
+    Sequence,
+    TypeVar,
+)
 
 from .inputs import REFERENCES
 from .model import Passage, Point, Segment, instant, stamp
@@ -207,12 +217,21 @@ def _blend(scores, keys, values):
     return True
 
 
-def _lexical(terms, candidates, words, frequency, size):
+_Key = TypeVar("_Key")
+
+
+def _lexical(
+    terms: Sequence[str],
+    candidates: Collection[_Key],
+    words: Mapping[_Key, Counter[str]],
+    frequency: Mapping[str, int],
+    size: int,
+) -> tuple[dict[_Key, float], dict[_Key, float]]:
     weights = {t: math.log((size + 1) / (frequency[t] + 0.5)) for t in terms}
     lengths = {k: sum(words[k].values()) for k in candidates}
     average = sum(lengths.values()) / max(1, len(candidates)) or 1.0
 
-    def direct(k):
+    def direct(k: _Key) -> float:
         penalty = 1.3 * (0.75 + 0.25 * lengths[k] / average)
         return sum(
             weights[t] * words[k][t] / (words[k][t] + penalty) for t in terms if t in words[k]
@@ -576,7 +595,7 @@ def rank(
     for _ in range(2 if expand else 0):
         if not frontier:
             break
-        additions: Counter = Counter()
+        additions: dict[tuple, float] = {}
         for k in frontier:
             # A processor citation is a strong lead, still subject to all query filters.
             for link in json.loads(pool[k]["basis"])[:4]:
@@ -592,7 +611,7 @@ def rank(
                 if row is None or _key(row) in scores:
                     continue
                 neighbor = remember(row)
-                additions[neighbor] = max(additions[neighbor], scores[k] * 0.9)
+                additions[neighbor] = max(additions.get(neighbor, 0.0), scores[k] * 0.9)
             if len(scores) >= 12:
                 continue
             identifiers = _identifiers(pool[k]["text"])
@@ -622,7 +641,9 @@ def rank(
                     )
                     if not confidence:
                         continue
-                    additions[neighbor] = max(additions[neighbor], scores[k] * confidence)
+                    additions[neighbor] = max(
+                        additions.get(neighbor, 0.0), scores[k] * confidence
+                    )
         scores.update(additions)
         frontier = sorted(additions, key=priority, reverse=True)[:3]
 

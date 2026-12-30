@@ -224,3 +224,150 @@ python examples/connector.py | swift examples/Trace.swift
 The worker emits one JSON trace. The host decodes the review and matches its evidence by user, stream, source, version **and** segment part. The output identifies the second local revision of the microphone check. The upstream edit number is 8. These numbers serve different purposes.
 
 For an app with background sync, keep one local worker per authorization scope. Split long conversations and recordings at natural boundaries with their own start and end times. Pass stable references to externally stored media. Index each change page and persist its cursor only when the transaction succeeds. If access is revoked, stop serving the affected index before rebuilding it with the remaining authorized sources.
+
+## Search already prepared passages
+
+Use `timem.passages.PassageIndex` when an application already supplies dated evidence
+with stable source IDs, revisions and ordered passages. Open one index per owner.
+Supply the complete visible revision map to `sync` whenever the source snapshot
+changes. The loader returns a `Source` only for a new or changed revision. A revision
+must change whenever the text, order, date or source mapping changes. Omitted sources
+leave the index. Search returns positions into the original sequence, so an application
+can resolve a citation without storing another journal or matching by text.
+
+```python
+from timem.passages import PassageIndex, Source
+
+index = PassageIndex()
+scope = {"note": "version-1"}
+index.sync(scope, lambda key: Source("2025-02-01T12:00:00Z", ("F47K", "Board at the pier")))
+hit, = index.search("f47k", allowed=scope)
+assert (hit.item, hit.part) == ("note", 0)
+index.sync({}, lambda key: None)
+assert not index.search("f47k", allowed=scope)
+```
+
+Text search prefers literal evidence. Codes, links and tags match complete tokens.
+When a phrase is absent, several cues must match the same passage. Each hit exposes
+up to three matching text positions in `parts`, best first. The first remains
+available as `part`. Vector-only hits have no text positions. Only allowed, current
+sources participate. Repeating a query can reuse matches on unchanged sources.
+Each search checks the supplied revisions and ranks within that scope. An empty query returns
+nothing. Use a serial reader for search and snapshot updates. Closing the index
+releases its prepared text and cached matches. Use `Memory` for journal writes,
+historical views, provenance across revisions and event evolution.
+
+Set `Source(..., raw=True)` for a long original split into windows. Use distinct
+source IDs when one original and its reviewed reading are both available. A
+reviewed reading wins a date tie on literal matches. Lexical search checks every
+window in shortlisted originals for shared cues and scores up to eight matching
+windows per original. Switching a source between modes requires a new revision.
+For a large snapshot the reader keeps disposable text blocks in memory.
+Each block covers 128 sources in retrieval order. Only short raw sources
+totaling up to 256 characters each are copied into the block. A block can
+rule out sources only when the request covers every copied revision.
+Long sources and readings are checked individually. A narrower or stale
+request probes only the permitted sources. Matches, term scores and evidence positions are
+always verified within their own sources. Updates replace affected blocks
+and closing the reader releases them. No additional text is stored on disk.
+
+When two views represent the same source, pass `groups={view_id: source_id}`
+to `recall`. Unmapped views keep their own ID. The mapping only affects ranking
+within the allowed set. Each source gets at most one vote per retrieval method,
+and duplicates consume no rank positions. The returned `item` identifies the
+best text view, or the best vector view if there is no text hit. A vector from
+a different view can support the rank without supplying a mismatched citation.
+
+For hybrid recall, attach a `timem.vectors.VectorCollection` backed by a host-supplied
+store. TiMem owns revision reconciliation, removal, candidate selection, passage
+ranking and reciprocal rank fusion. The store owns persistence, encoding and vector
+operations. A host may use its existing vector store. Keep a single writer lease per
+directory and a distinct directory for each owner, model and passage format. The
+host must validate permissions and original versions again before delivering evidence.
+
+For collections of mixed document lengths, `sync(..., batch_size=2048,
+max_chunks=1024)` groups short documents into larger publications. Each batch
+respects both limits, except that a single longer document is kept whole.
+With a chunk limit, the loader receives up to 64 changed keys at a time.
+Without one, the loader and publication both use `batch_size` as before.
+An append publishes the new fingerprints only after backend confirmation.
+Replacements and withdrawals still invalidate the old fingerprints first.
+
+Use `collection.needs_sync(revisions)` to detect changes, withdrawals and unfinished
+cleanup. A backend with interrupted writes exposes `needs_recovery` while cleanup is
+pending and reports only published IDs in `items`. Its next `sync` must finish cleanup
+even if no new documents arrive. Unchanged sources remain searchable.
+
+When the encoder is offline, call `collection.prune(revisions, reconcile=check)`
+with the complete authorized snapshot. The check must raise if that snapshot has
+changed. Pruning withdraws revoked, superseded and orphaned vectors without
+loading or embedding documents. New and changed documents remain pending for
+`sync`. The return value counts physical removals and retained vectors, with
+`updated` set to zero. A failed input load during `sync` also triggers this
+cleanup after revalidation, then propagates the load error.
+
+By default `recall` includes dates, mixed questions and acronyms in hybrid search.
+Punctuation around a standalone code or tag preserves its exact identifier match.
+Queries without meaningful cues use only literal text.
+Use `exact=True` for literal text only. Each index allows one vector request at a
+time. The first vector request gets 3.5 seconds for startup and later requests
+get 0.8 seconds. Pass `timeout` in seconds to override either deadline. Text search
+runs in parallel. If the vector request runs longer, subsequent searches use scoped text until the
+request finishes. Late results are discarded. The backend must set its own I/O
+timeouts because an already running operation cannot be forcibly stopped.
+
+If the vector query raises `OSError` (including `TimeoutError`), `RuntimeError` or
+`ValueError`, recall returns the scoped text results and logs only the exception
+class. Signal access denials with `PermissionError`. Denials received before the
+deadline and errors in text search propagate to the caller. Enforce access before
+calling `recall` even if the vector backend also checks permissions.
+
+### Select evidence by task
+
+Pass an `EvidencePolicy` from `timem.evidence` to `PassageIndex.recall` to
+rank before truncation. This reader works without a host SDK or a model.
+`context_type` selects session, project, decision, person, event, knowledge,
+preference or original evidence. `intent` selects continue, review, research or
+verify. Both default to auto and may be supplied independently. Source filtering
+belongs in the caller's authorized revision map. A source may have several
+`context_types`. They describe evidence and never confer access.
+
+Supply `turns` parallel to the original passages. Use None for unlocated text
+and repeat the same Turn.id for overlapping windows. Offsets and Hit.span count
+Unicode code points, not bytes, relative to the source turn and selected passage
+respectively. Hit.parts starts with the selected part and may contain supporting
+parts of this same revision. Hit.copies lists equivalent permitted source IDs,
+never substitute citation coordinates. A continuation may include a nearby
+answer that omits the cue. The caller must verify all citations before delivery.
+Diagnostic traces are opt-in and may contain excerpts, so protect them like input.
+
+Each `Hit.ranges` entry is a (position, start, end) triple. These are the
+only spans to deliver within `max_chars` (256 through 16000, default 4000).
+A vector-only position names a vector chunk. Supply `Source.vector_lengths` in
+chunk order if the vector partition differs from the text partition. When
+`Hit.paired` is true, both original turns are needed to establish the match.
+The selector uses bounded lexical rules in English and Chinese. It cannot infer
+a topic from an unqualified request to resume, or establish that a passage
+answers the question. For exact identifiers use the literal search interface.
+
+```python
+from timem.evidence import EvidencePolicy
+from timem.passages import PassageIndex, Source, Turn
+
+index = PassageIndex()
+scope = {"workshop": "r1"}
+source = Source(
+    "2025-02-12T10:00:00Z",
+    ("How should we set up the kiln?", "We finished the vent. Next step is a firing test."),
+    raw=True,
+    turns=(Turn("m1", "user"), Turn("m2", "assistant")),
+    context_types=frozenset({"session", "project"}),
+)
+index.sync(scope, lambda item: source)
+hits = index.recall(
+    "kiln", allowed=scope, versions={"workshop": 1}, limit=4,
+    policy=EvidencePolicy(context_type="session", intent="continue", max_chars=800),
+)
+assert hits[0].parts == (0, 1)
+index.close()
+```
