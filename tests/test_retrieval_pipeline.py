@@ -133,6 +133,17 @@ def test_empty_shortlist_skips_backend(reader):
     vectors.query.assert_not_called()
 
 
+def test_empty_context_scope_skips_backend_without_affecting_the_next_request(reader):
+    backend = Mock()
+    backend.query.return_value = [vector("old")]
+    assert not reader(vectors=backend, policy=EvidencePolicy(context_type="original"))
+    backend.query.assert_not_called()
+    assert reader(vectors=backend)[0].item == "old"
+    assert backend.query.call_args.kwargs["allowed"] == dict.fromkeys(
+        ("old", "new", "other"), "v1"
+    )
+
+
 def test_fusion_and_custom_ranking_precede_the_question_limit():
     docs = {
         "pickup": Source(
@@ -208,3 +219,114 @@ def test_custom_order_uses_evidence_by_default_and_preserves_exact_lookup(reader
     assert reader(exact=True)[0].item == "new"
     (hit,) = reader(pipeline=plan, policy=None)
     assert hit.item == "old" and hit.ranges
+
+
+@pytest.mark.parametrize("options", [{"groups": {"reading": "raw"}}, {"margin": 0.05}])
+def test_filtered_vector_cannot_claim_a_group_or_set_the_score_margin(options):
+    at = "2025-01-01T00:00:00Z"
+    docs = {
+        "reading": Source(at, ("Groves need regular care.",)),
+        "raw": Source(
+            at, ("Water new trees twice daily.",), raw=True, vector_lengths=(12, 200)
+        ),
+        "other": Source(at, ("Pick fruit before frost. " + "🌳" * 80,), raw=True),
+        "omitted": Source(at, ("Inspect the soil.",), raw=True),
+    }
+    scope = dict.fromkeys(docs, "v1")
+    backend = Mock()
+    # Even a backend returning an excluded view cannot affect the eligible ranks.
+    backend.query.return_value = [
+        vector("reading"),
+        vector("omitted"),
+        dict(vector("raw", chunk=1), score=0.70),
+        dict(vector("other"), score=0.68),
+    ]
+    seen = []
+
+    def rank(term, rows):
+        seen.extend((r.item, r.vector_rank, r.fusion_rank) for r in rows)
+        return [r.item for r in rows]
+
+    index = PassageIndex()
+    try:
+        index.sync(scope, docs.__getitem__)
+        hits = index.recall(
+            "Orchard",
+            allowed=scope,
+            versions=dict.fromkeys(docs, 1),
+            vectors=backend,
+            policy=EvidencePolicy(context_type="original", max_chars=256),
+            pipeline=RetrievalPipeline(
+                candidates=lambda term, visible: ["reading", "raw", "other"],
+                ranking="fusion",
+                ranker=rank,
+            ),
+            **options,
+        )
+        assert seen == [("raw", 1, 1), ("other", 2, 2)]
+        assert [(h.item, h.ranges) for h in hits] == [
+            ("raw", ((1, 0, 200),)),
+            ("other", ((0, 0, 56),)),
+        ]
+        assert backend.query.call_args.kwargs["allowed"] == {"raw": "v1", "other": "v1"}
+    finally:
+        index.close()
+
+
+def test_context_filter_precedes_the_vector_backend_limit():
+    at = "2025-01-01T00:00:00Z"
+    docs = {str(i): Source(at, ("A plain note.",)) for i in range(12)}
+    docs["thread"] = Source(at, ("Plant trees in May.",), context_types=frozenset({"session"}))
+    scope = dict.fromkeys(docs, "v1")
+
+    def query(term, *, allowed, limit):
+        return [vector(key) for key in list(allowed)[:limit]]
+
+    index = PassageIndex()
+    try:
+        index.sync(scope, docs.__getitem__)
+        hits = index.recall(
+            "Resume our discussion about Orchard",
+            allowed=scope,
+            versions=dict.fromkeys(docs, 1),
+            vectors=Mock(query=query),
+            policy=EvidencePolicy(),
+            limit=1,
+        )
+        assert [h.item for h in hits] == ["thread"]
+    finally:
+        index.close()
+
+
+def test_mixed_topic_requires_a_text_anchor_before_a_vector_can_set_the_margin():
+    at = "2025-01-01T00:00:00Z"
+    docs = {
+        "unrelated": Source(at, ("草原 SUV",)),
+        "view": Source(at, ("紫外线防护",)),
+        "text": Source(at, ("草原 UV 防护",)),
+    }
+    scope = dict.fromkeys(docs, "v1")
+    backend = Mock()
+    backend.query.return_value = [vector("unrelated"), dict(vector("view"), score=0.7)]
+    seen = []
+
+    def rank(term, rows):
+        seen.extend(rows)
+        return [r.item for r in rows]
+
+    index = PassageIndex()
+    try:
+        index.sync(scope, docs.__getitem__)
+        (hit,) = index.recall(
+            "草原 UV",
+            allowed=scope,
+            versions=dict.fromkeys(docs, 1),
+            vectors=backend,
+            margin=0.05,
+            groups={"view": "text"},
+            pipeline=RetrievalPipeline(ranker=rank),
+        )
+        assert [(r.item, r.text_rank, r.vector_rank) for r in seen] == [("text", 1, 1)]
+        assert hit.item == "text" and hit.vector is None and hit.span == (0, 5)
+    finally:
+        index.close()

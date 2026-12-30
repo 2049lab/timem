@@ -488,6 +488,13 @@ class Selection:
         if q and policy.revision != "auto":
             q.current = policy.revision == "current"
             q.history = policy.revision == "history"
+        # For these requests a vector can support an anchored source group,
+        # but cannot introduce a result on its own.
+        self.requires_text = bool(
+            self.query.mixed
+            or (q and (q.codes or q.current or q.history))
+            or (isinstance(q, QuestionTerms) and q.quantity)
+        )
         if trace is not None:
             trace.update(
                 limit=limit,
@@ -511,6 +518,16 @@ class Selection:
 
     def probe(self, body: str) -> bool:
         return not self.needle or self.needle in body
+
+    def accepts_vector(self, entry: _Entry | None, revision: str | None) -> bool:
+        if entry is None or revision is None or entry.revision != revision:
+            return False
+        source = entry.source
+        return self.task.accepts(
+            context_types=source.context_types,
+            raw=source.raw,
+            has_turns=self.task.context_type == "session" and any(source.turns),
+        )
 
     def _exchange(self, source: Source):
         """Accept a split cue only in an immediate, fully cited question/reply pair."""
@@ -747,31 +764,10 @@ class Selection:
         q = self.query.question
         for hit in hits:
             if hit.item not in self.pool:
-                entry = entries.get(hit.item)
-                # A vector score alone cannot establish a mixed-script identifier.
-                if (
-                    self.query.mixed
-                    or (q and (q.codes or q.current or q.history))
-                    or (isinstance(q, QuestionTerms) and q.quantity)
+                if not self.requires_text and self.accepts_vector(
+                    entries.get(hit.item), scope.get(hit.item)
                 ):
-                    continue
-                if not entry or entry.revision != scope.get(hit.item):
-                    continue
-                source = entry.source
-                if (
-                    self.task.score(
-                        "",
-                        title=source.title,
-                        context_types=source.context_types,
-                        raw=source.raw,
-                        quote=False,
-                        turns=int(any(source.turns)),
-                        roles=0,
-                    )
-                    < 0
-                ):
-                    continue
-                semantic.append(hit)
+                    semantic.append(hit)
                 continue
             c = self.pool[hit.item]._replace(hit=hit)
             groups.setdefault(c.identity, []).append(c)

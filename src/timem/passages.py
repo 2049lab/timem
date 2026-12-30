@@ -575,6 +575,7 @@ class PassageIndex:
 
         task = None
         rows = []
+        vector_scope = scope
         if timeout is None:
             timeout = _COLD_TIMEOUT if self._cold else _TIMEOUT
         if (
@@ -586,16 +587,29 @@ class PassageIndex:
             and timeout > 0
             and (self._inflight is None or self._inflight.done())
         ):
-            if executor is None:
-                if self._pool is None:
-                    self._pool = ThreadPoolExecutor(1, thread_name_prefix="timem-query")
-                executor = self._pool
-            deadline = monotonic() + timeout
-            # A backend may mutate or retain its input after a timeout. Keep
-            # the authorization snapshot used for validation private.
-            task = executor.submit(_vector_hits, vectors, term, scope.copy(), depth, deadline)
-            self._inflight = task
-            self._cold = False
+            # Excluded views must not fill the backend's bounded page. The
+            # unfiltered, current snapshot needs no per-source Python scan.
+            if selection and (
+                selection.task.context_type != "auto" or scope != self._revisions
+            ):
+                vector_scope = {
+                    item: revision
+                    for item, revision in scope.items()
+                    if selection.accepts_vector(self._entries.get(item), revision)
+                }
+            if vector_scope:
+                if executor is None:
+                    if self._pool is None:
+                        self._pool = ThreadPoolExecutor(1, thread_name_prefix="timem-query")
+                    executor = self._pool
+                deadline = monotonic() + timeout
+                # A backend may mutate or retain its input after a timeout. Keep
+                # the authorization snapshot used for validation private.
+                task = executor.submit(
+                    _vector_hits, vectors, term, vector_scope.copy(), depth, deadline
+                )
+                self._inflight = task
+                self._cold = False
         if selection:
             text = selection.text(
                 (key, self._entries[key].source, self._entries[key].order[0])
@@ -629,7 +643,7 @@ class PassageIndex:
         for raw in rows:
             row = dict(raw)
             item, value = row.get("item"), row.get("score")
-            if type(item) is not str or item not in scope:
+            if type(item) is not str or item not in vector_scope:
                 continue
             if isinstance(value, bool) or not isinstance(value, Real):
                 continue
@@ -637,9 +651,13 @@ class PassageIndex:
             key = groups.get(item, item)
             if (
                 key in vector_ranks
+                or (selection and selection.requires_text and key not in hits)
                 or type(row.get("version")) is not int
                 or row["version"] != versions[item]
-                or (selection and not self._valid_chunk(item, scope[item], row.get("chunk")))
+                or (
+                    selection
+                    and not self._valid_chunk(item, vector_scope[item], row.get("chunk"))
+                )
                 or not math.isfinite(score)
                 or score < minimum
             ):

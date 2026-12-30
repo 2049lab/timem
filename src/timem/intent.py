@@ -261,6 +261,17 @@ class ContextIntent:
         priority = sum(map(evidence.has, kind)) * (len(use) + 1) + sum(map(evidence.has, use))
         return priority, lookup
 
+    def accepts(self, *, context_types: frozenset[str], raw: bool, has_turns: bool) -> bool:
+        """Check source compatibility without reading or scoring the passage text."""
+        kind = self.context_type
+        if kind == "original":
+            return raw
+        if kind == "session":
+            return has_turns or kind in context_types
+        return (
+            kind not in _CONTEXT or kind in context_types or not (context_types - _STRUCTURAL)
+        )
+
     def score(
         self,
         text: str,
@@ -281,11 +292,7 @@ class ContextIntent:
         kind, use = self.context_type, self.intent
         if kind == "auto" and use == "auto":
             return 0
-        if kind == "original" and not raw:
-            return -1
-        if kind == "session" and not turns and kind not in context_types:
-            return -1
-        if kind in _CONTEXT and context_types - _STRUCTURAL and kind not in context_types:
+        if not self.accepts(context_types=context_types, raw=raw, has_turns=bool(turns)):
             return -1
 
         typed = kind in context_types or kind in _STRUCTURAL

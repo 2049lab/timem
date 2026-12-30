@@ -51,6 +51,14 @@ of IDs. An empty subset ends retrieval. This restricts both recall routes. The
 provider's order is available for ranking. An ID alone cannot create a hit.
 TiMem must locate evidence in the source or validate a current vector chunk.
 
+With an evidence policy, TiMem further narrows the vector request to current
+prepared views compatible with the requested context type. This happens
+before the backend applies its result limit. For example, when requesting
+`context_type="original"`, a reviewed reading cannot take the raw source's
+place in a group or set the score margin. TiMem checks returned IDs against
+that same scope. When a query requires a text anchor, a vector can vote only
+for a group with a text match, even if the vote comes from a different view.
+
 The optional ranker receives the term and an immutable tuple of `RankedCandidate`
 values after the named ranking, scope checks, evidence filters and deduplication.
 Each has an ID (`item`), UTC timestamp (`at`) and one-based `candidate_rank`,
