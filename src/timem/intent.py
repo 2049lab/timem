@@ -110,8 +110,8 @@ _FINDINGS = _cue(
     r"compared|comparison|conclusion|found|results?|findings",
 )
 _RECALL = _cue(
-    r"(?:还|你|是否)记得|记不记得|找(?:一下|找)?(?:上次|之前|原来)的(?:对话|讨论|会话|记录)",
-    r"do you (?:still )?remember|can you recall|find (?:our|the) last (?:chat|discussion)",
+    r"(?:还|你|是否)记得|记不记得|(?:找|查|搜|翻).{0,48}(?:(?:上次|之前|原来)的|的原|的聊天)(?:对话|讨论|会话|记录)",
+    r"do you (?:still )?remember|can you recall|find (?:our|the) (?:last|previous) .{0,48}(?:chat|discussion|thread)",
 )
 _CONTEXT = {
     "project": (

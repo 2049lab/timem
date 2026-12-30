@@ -346,6 +346,8 @@ only spans to deliver within `max_chars` (256 through 16000, default 4000).
 A vector-only position names a vector chunk. Supply `Source.vector_lengths` in
 chunk order if the vector partition differs from the text partition. When
 `Hit.paired` is true, both original turns are needed to establish the match.
+For continuation, a full topic match can occur in any word order or across an
+immediate prompt and response. The budget reserves both required spans.
 The selector uses bounded lexical rules in English and Chinese. It cannot infer
 a topic from an unqualified request to resume, or establish that a passage
 answers the question. For exact identifiers use the literal search interface.

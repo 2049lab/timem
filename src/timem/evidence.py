@@ -369,7 +369,26 @@ def _bounds(text: str, remaining: int, span: tuple[int, int] | None) -> tuple[in
     return start, start + size
 
 
-def _budget(hits: list[Hit], entries: Mapping[str, _Entry], remaining: int) -> list[Hit]:
+def _paired_ranges(hit: Hit, source: Source, query: PassageQuery, remaining: int):
+    head, reply = hit.parts
+    left, right = source.parts[head], source.parts[reply]
+    needed = [cue.search(right) for cue in query.cues if not cue.search(left)]
+    if not needed or any(m is None for m in needed):
+        return ()
+    focus = min(m.start() for m in needed), max(m.end() for m in needed)
+    required = focus[1] - focus[0]
+    first = hit.span[1] - hit.span[0]
+    if required + first > remaining or required > _MAX_WINDOW:
+        return ()
+    left_size = min(remaining - required, max(remaining // 2, first, remaining - len(right)))
+    part = _bounds(left, left_size, hit.span)
+    other = _bounds(right, remaining - (part[1] - part[0]), focus)
+    return ((head, *part), (reply, *other))
+
+
+def _budget(
+    hits: list[Hit], entries: Mapping[str, _Entry], remaining: int, query: PassageQuery
+) -> list[Hit]:
     """Cut on evidence boundaries, centering a clipped passage on its exact cue."""
     result = []
     for hit in hits:
@@ -390,6 +409,12 @@ def _budget(hits: list[Hit], entries: Mapping[str, _Entry], remaining: int) -> l
                 remaining -= end
             continue
         source = entries[hit.item].source
+        if hit.paired:
+            pair = _paired_ranges(hit, source, query, remaining)
+            if pair:
+                result.append(replace(hit, ranges=pair))
+                remaining -= sum(end - start for _, start, end in pair)
+            continue
         ranges = []
         for i in hit.parts:
             span = hit.span if i == hit.part else None
@@ -398,10 +423,6 @@ def _budget(hits: list[Hit], entries: Mapping[str, _Entry], remaining: int) -> l
             start, end = _bounds(source.parts[i], remaining, span)
             ranges.append((i, start, end))
             remaining -= end - start
-        if hit.paired and (len(ranges) < 2 or ranges[1][2] < len(source.parts[ranges[1][0]])):
-            # A partial receipt cannot substantiate a two-turn match.
-            remaining += sum(end - start for _, start, end in ranges)
-            continue
         if ranges:
             result.append(replace(hit, parts=tuple(r[0] for r in ranges), ranges=tuple(ranges)))
     return result
@@ -465,6 +486,8 @@ class Selection:
                 or not other
                 or turn.id == other.id
                 or turn.role == other.role
+                or turn.role == "assistant"
+                or other.role == "user"
                 or other.offset
             ):
                 continue
@@ -565,6 +588,10 @@ class Selection:
         )
         if affinity < 0:
             return None
+        # A continuation needs all cues, which may occur in another order or
+        # across a verified exchange. An exact repetition gets no phrase bonus.
+        if self.policy.rerank and self.task.intent == "continue" and not q and strength >= 1.5:
+            strength = 3
         key_parts = _identity(source, head) if self.policy.deduplicate else None
         hit = Hit(key, head, parts=tuple(parts), span=span[1:], paired=split)
         return _Candidate(
@@ -689,7 +716,9 @@ class Selection:
             if self.trace is not None:
                 for hit in ranked:
                     self.trace["pool"][hit.item]["reason"] = "limit"
-        selected = _budget((selected + semantic)[: self.limit], entries, self.policy.max_chars)
+        selected = _budget(
+            (selected + semantic)[: self.limit], entries, self.policy.max_chars, self.query
+        )
         if self.trace is not None:
             for i, hit in enumerate(selected, 1):
                 row = self.trace["pool"].setdefault(

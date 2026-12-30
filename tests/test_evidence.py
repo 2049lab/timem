@@ -205,3 +205,42 @@ def test_scoped_context_is_multi_label_and_never_borrows_a_different_view():
     allowed.pop("source")
     assert not read("original")
     index.close()
+
+
+def test_continuation_preserves_full_cue_coverage_across_an_exchange_before_cutoff():
+    docs = {
+        "choice": session(0, "山林巡护使用什么电台？", "采用 AX 机型，续航更久。"),
+        "work": session(1, "山林巡护 AX 的排班怎么定？", "先安排北坡，再轮到西坡。"),
+        "unrelated": session(2, "登记", "山林巡护完成。", "AX 今天停机吗？"),
+    }
+    docs.update(
+        {
+            str(i): session(i, "再找一下山林巡护 AX 的原讨论。", f"第{i}轮没有命中。")
+            for i in range(3, 100)
+        }
+    )
+    _, read = reader(docs)
+    results = read("山林巡护 AX", context_type="session", intent="continue", max_chars=600)
+    assert [h.item for h in results[:2]] == ["choice", "work"]
+    assert results[0].paired and results[0].parts == (0, 1)
+    assert "unrelated" not in {h.item for h in results}
+    assert read("山林巡护 AX", intent="verify", allowed={"choice": "one"}) == []
+
+
+def test_continuation_retains_full_topic_evidence_when_words_change_order():
+    docs = {
+        "proposal": session(1, "Should we use Teal charts?", "The next step is printing maps."),
+        "lookup": session(2, "Find the last charts Teal thread.", "Looking up this thread."),
+    }
+    _, read = reader(docs)
+    assert read("charts Teal", intent="continue", limit=1)[0].item == "proposal"
+
+
+def test_tight_budget_centers_both_halves_of_a_split_match():
+    source = session(1, "abc " * 68 + "Juniper" + " abc" * 36, "xyz " * 81 + "G8" + " xyz" * 24)
+    _, read = reader({"discussion": source})
+    hit = read("Juniper G8", intent="continue", max_chars=256)[0]
+    assert len(hit.ranges) == 2
+    pieces = [source.parts[i][start:end] for i, start, end in hit.ranges]
+    assert "Juniper" in pieces[0] and "G8" in pieces[1]
+    assert sum(map(len, pieces)) <= 256
