@@ -1,34 +1,24 @@
 ---
-description: TiMem is a multimodal, temporal memory framework for personal context. It connects partial observations into episodes and links episodes about the same subject into a history you can trace.
+description: TiMem is a multimodal, temporal memory framework for personal context. It connects observations across sources and time into a history you can trace.
 ---
 
 # TiMem overview
 
-## Why TiMem? {#why-timem}
+## Continuity through change {#why-timem}
 
-**The boundaries of a record rarely match the boundaries of what happened.**
+**Tracking change starts with recognizing the same subject over time.**
 
-A single experience has many aspects. Language can convey intent, an image preserves spatial relationships, and sound and movement unfold over time. Each observation captures only part of the experience. Their formats, time scales and levels of detail can differ even when they describe the same occurrence.
+Every observation is partial. A frame captures an instant, a recording unfolds over time, and a sentence can sum up years of experience. One experience can leave many records, and one record can span many experiences.
 
-One conversation can cover several subjects. A single activity can stop, resume and evolve over months. Similarity and timing offer clues, but neither alone can tell us which records belong together.
-
-TiMem starts with two questions. **Which observations describe the same episode? What connects separate episodes as the subject changes over time?**
+Records made at the same time can be unrelated. Two records that contradict each other can mark a turning point in the same history.
 
 ## Memory model {#memory-model}
 
-Each stream preserves its own records and timestamps. Related segments across streams form an **episode** (`Episode`). Successive episodes about the same subject form a **memory** (`Story`).
+TiMem organizes [streams](concepts/streams.md) by source and memories by experience. An `Episode` groups segments from one or more streams that describe a single occurrence. A `Story` links episodes about the same subject over time.
+
+**The world changes. Our understanding of the past changes too.** TiMem tracks [event time and observation time](concepts/time.md) separately. An application can revisit the past with today's evidence or reconstruct what was known at the time.
 
 ---
-
-## Design philosophy {#design-principles}
-
-**The world changes. Our understanding of the past changes too.** A new record can describe a change that just happened or supply evidence that was missing earlier. These have different consequences for a history.
-
-- **Keep observations and allow interpretations to change.** TiMem stores source records separately from inferred relationships. New evidence can change a grouping while references still lead back to the original.
-- **Distinguish event time from observation time.** Revisit the past with the evidence available today or ask what was known at the time.
-- **Let one history answer many questions.** Writes organize episodes and histories. Queries select evidence for a specific question. Details omitted from a short answer remain searchable.
-
-[Design philosophy](concepts/design.md) explains these tradeoffs. [Memory model](concepts/memory.md) and [Streams and dependencies](concepts/streams.md) show how they translate to Python.
 
 ## Use cases {#use-cases}
 

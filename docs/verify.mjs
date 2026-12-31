@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'parse5'
 import { base, languages, pages, sidebar, source, url } from './navigation.mjs'
-import { legacySections, redirects, writeRedirects } from './redirects.mjs'
+import { legacySections, redirects, resolveRedirect, writeRedirects } from './redirects.mjs'
 
 const root = new URL('https://2049lab.github.io' + base + '/')
 const paths = new Map()
@@ -38,7 +38,13 @@ function visit(node, entry, main = false, article = false) {
   if (tag === 'html') entry.lang = attrs.lang
   if (tag === 'link' && attrs.rel === 'canonical') entry.canonical = attrs.href
   if (tag === 'link' && attrs.rel === 'alternate') entry.alternates[attrs.hreflang] = attrs.href
-  if (tag === 'option' && attrs.value?.startsWith('/')) entry.languages.push(attrs.value)
+  if (tag === 'a' && classes.includes('translation')) entry.languages.push([attrs.hreflang, attrs.href, text(node).trim()])
+  if (classes.includes('nav-bar') && text(node).trim()) errors.add(page + ' duplicates the sidebar in the header')
+  if (classes.includes('mobile-nav-links')) {
+    for (const link of node.childNodes.filter(child => child.tagName === 'a')) {
+      entry.mobile.push([link.attrs.find(attr => attr.name === 'href')?.value, text(link).trim()])
+    }
+  }
   if (classes.includes('entry-link')) entry.sidebar.push([attrs.href, text(node).trim()])
   if (classes.includes('entry-title')) entry.sidebar.push(text(node).trim())
   if (main) {
@@ -71,7 +77,7 @@ function visit(node, entry, main = false, article = false) {
 function inspect(pathname) {
   const entry = {
     pathname, anchors: new Set(), headings: [], languages: [], alternates: {},
-    sidebar: [], parts: [], examples: [], diagrams: []
+    sidebar: [], mobile: [], parts: [], examples: [], diagrams: []
   }
   visit(parse(read(disk(pathname))), entry)
   paths.set(pathname, entry)
@@ -89,7 +95,10 @@ for (const lang of languages) {
     const entry = inspect(path)
     check(path, 'page language', entry.lang, locale)
     check(path, 'canonical URL', entry.canonical, new URL(path, root).href)
-    check(path, 'language selector', entry.languages, languages.map(l => url(l + route)))
+    check(path, 'translation link', entry.languages, [
+      lang ? ['en', url(route), 'English'] : ['zh-CN', url('zh/' + route), '中文']
+    ])
+    check(path, 'mobile menu', entry.mobile, expectedSidebar.filter(Array.isArray))
     check(path, 'localized sidebar', entry.sidebar, expectedSidebar)
     for (const l of languages) {
       const target = new URL(url(l + route), root).href
@@ -133,10 +142,17 @@ for (const [alias, target] of redirects) {
   const section = legacySections.get(alias)
   if (section) collectLink(alias, alias + section[0])
 }
+for (const lang of languages) {
+  const design = url(lang + 'concepts/design')
+  for (const alias of [design, design + 'index.html', design.slice(0, -1) + '.html']) {
+    for (const [from, to] of [['#partial-observations', '#why-timem'], ['#separate-an-episode-from-a-continuing-history', '#memory-model']]) {
+      check(alias, 'design section ' + from, resolveRedirect(alias, from), { path: url(lang), hash: to })
+      collectLink(alias, alias + from)
+    }
+  }
+}
 for (const [page, dest, language] of refs) {
-  const path = redirects.get(dest.pathname) ?? dest.pathname.replace(/\/index\.html$/, '/')
-  const section = legacySections.get(dest.pathname)
-  const hash = section && dest.hash === section[0] ? section[1] : dest.hash
+  const { path, hash } = resolveRedirect(dest.pathname, dest.hash)
   const id = decodeURIComponent(hash.slice(1))
   if (language && paths.has(path) && paths.get(path).lang !== language) {
     errors.add(page + ' article expects ' + language + ' but links to ' + dest.pathname)

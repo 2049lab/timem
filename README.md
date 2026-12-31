@@ -26,13 +26,13 @@
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
-## Why TiMem?
+## Continuity through change
 
-The boundaries of a record rarely match the boundaries of what happened. One experience can leave traces in language, images, audio and measurements, each with its own time scale and level of detail. One conversation can cover several subjects. One subject can evolve over months.
+Every observation is partial. One experience can leave traces in language, images, audio and measurements, each with its own time scale. One record can span many experiences. Records made at the same time can be unrelated, while two contradictory records can mark a turning point in the same history.
 
-TiMem models two relationships. Which observations describe the **same episode**? Which episodes form a **continuing history**? A later observation can record a new change or revise what we know about the past. TiMem preserves the evidence and distinguishes when something happened from when it became known.
+TiMem groups related observations into an **episode** and connects episodes about the same subject into a **history**. It distinguishes when something happened from when the system learned about it, so an application can revisit the past with today's evidence or reconstruct what was known at the time.
 
-[Overview and limits](https://2049lab.github.io/timem/) · [Quickstart](https://2049lab.github.io/timem/start/quickstart/) · [Features](https://2049lab.github.io/timem/features/) · [Design philosophy](https://2049lab.github.io/timem/concepts/design/)
+[Overview and limits](https://2049lab.github.io/timem/) · [Quickstart](https://2049lab.github.io/timem/start/quickstart/) · [Features](https://2049lab.github.io/timem/features/) · [Memory model](https://2049lab.github.io/timem/concepts/memory/)
 
 ## Quickstart
 

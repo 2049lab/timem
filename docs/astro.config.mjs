@@ -23,7 +23,12 @@ const docsTheme = {
   hooks: {
     'config:setup'({ config, updateConfig, addIntegration }) {
       updateConfig({
-        components: { ...config.components, PageTitle: './src/PageTitle.astro', MarkdownContent: './src/Article.astro' }
+        components: {
+          ...config.components,
+          PageTitle: './src/PageTitle.astro',
+          MarkdownContent: './src/Article.astro',
+          LanguageSelect: './src/LanguageSelect.astro'
+        }
       })
       addIntegration({
         name: 'timem-font-files',
@@ -60,11 +65,7 @@ export default defineConfig({
       credits: false,
       sidebar,
       plugins: [black({
-        navLinks: [
-          { slug: 'start/quickstart', translations: { en: 'Quickstart', zh: '快速开始', 'zh-CN': '快速开始' } },
-          { slug: 'reference', label: 'API' },
-          { slug: 'evaluation', translations: { en: 'Evaluation', zh: '评测', 'zh-CN': '评测' } }
-        ],
+        sidebar: { useDropdowns: false },
         docs: { showMarkdownActions: { agents: { chatgpt: false, v0: false, claude: false, scira: false } } }
       }), docsTheme],
       customCss: ['./src/docs.css']

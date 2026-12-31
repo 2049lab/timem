@@ -14,7 +14,7 @@ if (overview && sections.length !== 2) throw new Error('Expected one diagram bre
 {figure && <MemoryFigure layers={path === 'concepts/memory'} />}
 {overview ? (
   <>
-    <Content><Fragment set:html={sections[0]} /></Content>
+    <div id="design-principles"><Content><Fragment set:html={sections[0]} /></Content></div>
     <OverviewFigure />
     <Content><Fragment set:html={sections[1]} /></Content>
   </>

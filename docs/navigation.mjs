@@ -9,7 +9,6 @@ const start = ['Get started', '开始使用', [
 const concepts = ['Concepts', '核心概念', [
   ['concepts/streams', 'Streams and dependencies', '数据流与依赖'],
   ['concepts/memory', 'Memory model', '记忆模型'],
-  ['concepts/design', 'Design philosophy', '设计哲学'],
   ['concepts/retrieval', 'Retrieval', '检索与溯源'],
   ['concepts/time', 'Time and revisions', '时间与修订']
 ]]

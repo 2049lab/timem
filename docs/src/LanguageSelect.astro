@@ -1,0 +1,44 @@
+---
+import { url } from '../navigation.mjs'
+
+const { lang, id } = Astro.locals.starlightRoute
+const zh = lang === 'zh-CN'
+const other = zh ? 'en' : 'zh-CN'
+const route = id === '404' ? '' : id.replace(/^zh(?:\/|$)/, '')
+const href = url((zh ? '' : 'zh/') + route)
+---
+
+<a class="translation" href={href} lang={other} hreflang={other} rel="alternate">
+  {zh ? 'English' : '中文'}
+</a>
+
+<script>
+  // Both languages use the same section IDs, including links copied from the TOC.
+  const link = document.querySelector<HTMLAnchorElement>('a.translation')
+  if (link) {
+    const syncLocation = () => {
+      link.search = location.search
+      link.hash = location.hash
+    }
+    syncLocation()
+    window.addEventListener('hashchange', syncLocation)
+    link.addEventListener('click', syncLocation)
+  }
+</script>
+
+<style>
+  .translation {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2rem;
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
+    border-radius: calc(var(--radius) - 2px);
+    color: var(--foreground);
+    text-decoration: none;
+  }
+  .translation:hover { background: var(--accent); }
+</style>

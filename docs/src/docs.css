@@ -2,6 +2,20 @@
 :root[data-theme='light'] .site-title img {filter:brightness(0)}
 .sl-markdown-content :is(h2,h3,h4,p,li) {overflow-wrap:anywhere}
 .sl-markdown-content :is(p,li):lang(zh-CN) {line-height:1.85}
+/* Keep the diagram labels together as an image. Captions remain selectable. */
+.model svg[role="img"], .model svg[role="img"] text {
+  -webkit-user-select: none;
+  user-select: none;
+}
+#design-principles { scroll-margin-top: 5rem; }
+/* Black still renders the optional top links group when it has no links. */
+.header .nav-bar:empty, .mobile-nav-section:not(:has(a)) { display: none; }
+:is(header, .sidebar-content) :is(button, a):focus:not(:focus-visible) { outline: none; }
+:is(header, .sidebar-content) :is(button, a):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+.sidebar-content .entry-link { min-height: 30px; height: auto; padding-block: 5px; line-height: 1.5; }
 /* Black fixes pagination to one 2rem row in unlayered component CSS. */
 .pagination-links a {
   max-width:49%;min-height:2rem;height:auto !important;
