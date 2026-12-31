@@ -9,7 +9,7 @@
 }
 #design-principles { scroll-margin-top: 5rem; }
 /* Black still renders the optional top links group when it has no links. */
-.header .nav-bar:empty, .mobile-nav-section:not(:has(a)) { display: none; }
+.header .nav-bar:empty, .header .mobile-nav-section:not(:has(a)) { display: none; }
 :is(header, .sidebar-content) :is(button, a):focus:not(:focus-visible) { outline: none; }
 :is(header, .sidebar-content) :is(button, a):focus-visible {
   outline: 2px solid var(--foreground);
@@ -38,6 +38,16 @@
   black-menu-button .label {display:none;}
   .header .header {display:flex;gap:8px;}
   .header .title-wrapper {margin-right:auto;}
+  header.header .mobile-nav {background:var(--background);}
+  header.header .mobile-nav .mobile-nav-content {gap:1.5rem; padding:1rem;}
+  header.header .mobile-nav .mobile-nav-section {gap:.375rem;}
+  header.header .mobile-nav .mobile-nav-label {padding-inline:.5rem; font-size:.8125rem;}
+  header.header .mobile-nav .mobile-nav-links {gap:0;}
+  header.header .mobile-nav .mobile-nav-links a {
+    min-height:2.625rem; padding:.5rem; border-radius:var(--radius);
+    font-size:1rem; line-height:1.4;
+  }
+  header.header .mobile-nav .mobile-nav-links a[data-active=true] {background:var(--accent); color:var(--accent-foreground);}
 }
 @media(max-width:767px){
   .header site-search {display:flex;}
