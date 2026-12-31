@@ -46,7 +46,8 @@ const markdown = ['# ' + title, description, body].filter(Boolean).join('\n\n')
   {description && <p class="page-description">{description}</p>}
 </div>
 
-<script>
+<!-- Bind as soon as the controls render, even while theme modules are in flight. -->
+<script is:inline>
   // The theme writes an English label on every toggle, including in other locales.
   if (document.documentElement.lang === 'zh-CN') {
     document.addEventListener('click', ({ target }) => {
@@ -57,18 +58,18 @@ const markdown = ['# ' + title, description, body].filter(Boolean).join('\n\n')
     })
   }
   document.addEventListener('click', async ({ target }) => {
-    const button = target instanceof Element && target.closest<HTMLButtonElement>('.copy-page-action')
+    const button = target instanceof Element && target.closest('.copy-page-action')
     if (!button || !button.dataset.content || button.dataset.state) return
-    const label = button.querySelector('span')!
+    const label = button.querySelector('span')
     const original = label.textContent
     button.dataset.state = 'pending'
     try {
       await navigator.clipboard.writeText(button.dataset.content)
       button.dataset.state = 'done'
-      label.textContent = button.dataset.done!
+      label.textContent = button.dataset.done
     } catch {
       button.dataset.state = 'failed'
-      label.textContent = button.dataset.failed!
+      label.textContent = button.dataset.failed
     }
     setTimeout(() => {
       delete button.dataset.state

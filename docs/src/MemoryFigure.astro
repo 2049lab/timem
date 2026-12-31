@@ -165,31 +165,33 @@ function curve(x: number, y: number, dest: number) {
     <span aria-live="polite">{topics[0][layers?1:0]}</span>
   </div>
 </timem-figure>
-<script>
-  class TiMemFigure extends HTMLElement {
+<!-- Bind as soon as the controls render, even while theme modules are in flight. -->
+<script is:inline>
+  customElements.define('timem-figure', class extends HTMLElement {
     connectedCallback() {
-      const labels = JSON.parse(this.dataset.labels!)
-      const motion = this.querySelector<HTMLButtonElement>('.motion')!
-      const pause = (value: boolean) => {
+      const labels = JSON.parse(this.dataset.labels)
+      const motion = this.querySelector('.motion')
+      const pause = (value) => {
         this.classList.toggle('paused', value)
-        const label = value ? motion.dataset.play! : motion.dataset.pause!
+        const label = value ? motion.dataset.play : motion.dataset.pause
         motion.setAttribute('aria-label', label)
         motion.title = label
       }
       pause(matchMedia('(prefers-reduced-motion: reduce)').matches)
       const update = () => {
-        const focus = this.dataset.focus!
+        const focus = this.dataset.focus
         const layers = this.classList.contains('layers')
-        this.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(button => {
+        this.querySelectorAll('[data-mode]').forEach(button => {
           button.setAttribute('aria-pressed', String(layers === (button.dataset.mode === 'layers')))
         })
-        this.querySelectorAll<HTMLButtonElement>('button[data-select]').forEach(button => {
+        this.querySelectorAll('button[data-select]').forEach(button => {
           button.setAttribute('aria-pressed', String(focus === button.dataset.select))
         })
-        this.querySelector('[aria-live]')!.textContent = labels[['all','first','second'].indexOf(focus)][Number(layers)]
+        this.querySelector('[aria-live]').textContent = labels[['all','first','second'].indexOf(focus)][Number(layers)]
       }
       this.onclick = e => {
-        const button = (e.target as Element).closest<HTMLElement>('button, [data-select]')
+        if (!(e.target instanceof Element)) return
+        const button = e.target.closest('button, [data-select]')
         if (!button) return
         if (button === motion) pause(!this.classList.contains('paused'))
         if (button.dataset.mode) this.classList.toggle('layers', button.dataset.mode === 'layers')
@@ -197,8 +199,7 @@ function curve(x: number, y: number, dest: number) {
         update()
       }
     }
-  }
-  customElements.define('timem-figure', TiMemFigure)
+  })
 </script>
 <style>
 .model {
