@@ -1,21 +1,19 @@
 # Teach a stream
 
-A stream names one line of material with its own format, cadence and interpretation. Choose a built-in kind, add literal stage rules, or supply a callable. Different streams can share a kind.
+A stream tells TiMem how to process one kind of input. Its name identifies the input, and its `kind` selects the built-in parser. Several streams can use the same parser. Add prefix rules to label messages or write a processor for custom logic.
 
-Install with `python -m pip install timem-core`. The stream below labels
-build failures when messages arrive. One query can then prioritize failures
-while another shows the latest update.
+Install with `python -m pip install timem-core`. Here `Failed:` marks an upload message with the stage label `failure`. The first search returns the latest retry. The second gives priority to the failure, so you can see why the upload failed.
 
 ```python
 from timem import Memory, RetrievalPipeline, Stream
 
-builds = Stream("builds", "chat", rules=(("Failed:", "failure"),))
+uploads = Stream("uploads", "chat", rules=(("Failed:", "failure"),))
 failures = RetrievalPipeline(prefer_stages=("failure",))
-with Memory(streams=[builds]) as m:
-    error = m.add(["Failed: RX17 timeout"], stream="builds", at="2025-01-02T12:00:00Z")
-    retry = m.add(["Retrying RX17"], stream="builds", at="2025-01-02T12:01:00Z")
-    assert m.search("RX17", limit=1)[0].ref == retry
-    hit, = m.search("RX17", pipeline=failures, limit=1)
+with Memory(streams=[uploads]) as m:
+    error = m.add(["Failed: upload timed out"], stream="uploads", at="2025-01-02T12:00:00Z")
+    retry = m.add(["Retrying upload"], stream="uploads", at="2025-01-02T12:01:00Z")
+    assert m.search("upload", limit=1)[0].ref == retry
+    hit, = m.search("upload", pipeline=failures, limit=1)
     assert hit.ref == error and hit.points[0].stage == "failure"
 ```
 
@@ -70,23 +68,25 @@ Use a recognizer for reusable work on the declared content. Use a processor with
 
 Pass a list of strings or messages to `add`, or pass a single `{"role": "user", "content": "Ready?"}` object. The SDK stores the turns in `event.data["messages"]`. You can pass extra source fields in `data`. To revise a conversation, call `m.update(ref, messages=new_turns)`. This replaces all turns and preserves those extra fields. A custom stream with no configured kind and no top-level text also recognizes message lists.
 
+The question and its reply share one segment. A second question starts another. The image stays `pending`. The amount comes from the supplied reply.
+
 ```python
 from timem import Memory
 
 turns = [
     {"role": "user", "content": [
-        {"type": "text", "text": "Is this glaze dry?"},
-        {"type": "image_url", "image_url": {"url": "file:tile.jpg"}},
+        {"type": "text", "text": "What is the receipt total?"},
+        {"type": "image_url", "image_url": {"url": "file:receipt.jpg"}},
     ]},
-    {"role": "assistant", "content": "Check the edge first."},
-    {"role": "user", "content": "What time does the studio open?"},
+    {"role": "assistant", "content": "The total is 20 dollars."},
+    {"role": "user", "content": "How do I request a refund?"},
 ]
 with Memory() as m:
-    ref = m.add(turns, stream="workshop")
-    first, = m.search("glaze")
+    ref = m.add(turns, stream="chat")
+    first, = m.search("receipt")
     assert first.points[0].locator == "$.messages[0].content[0].text"
-    assert first.points[1].text == "assistant: Check the edge first."
-    assert m.search("studio")[0].part != first.part
+    assert first.points[1].text == "assistant: The total is 20 dollars."
+    assert m.search("refund")[0].part != first.part
     attachment = next(s for s in m.search() if s.status == "pending")
     assert attachment.locator == "$.messages[0].content[1]"
     assert m.get(ref).data["messages"] == turns
@@ -103,6 +103,8 @@ For media, top-level text is treated as a supplied description. Pass only the UR
 
 A callable receives an `Event` and a short-lived `Context`. Return one `Finding` or an iterable. An empty iterable preserves the input as pending. Use `ctx.default()` for the built-in output and `ctx.guide` for an optional instruction string. Only your code or a [configured model](models.md) can interpret a guide.
 
+This processor keeps the built-in document parser and uses the document’s `collection` field as the topic. If the field is absent, it keeps the event topic.
+
 ```python
 from dataclasses import replace
 from timem import Memory, Stream
@@ -113,11 +115,11 @@ def index_pages(event, ctx):
 
 catalog = Stream("catalog", "document", processor=index_pages)
 with Memory(streams=[catalog]) as m:
-    m.add(stream="catalog", data={"collection": "prints", "sections": ["Ink", "Paper"]})
-    assert len(m.recall(topic="prints").sources) == 1
+    m.add(stream="catalog", data={"collection": "backups", "sections": ["Schedule", "Storage"]})
+    assert len(m.recall(topic="backups").sources) == 1
 ```
 
-Use `m.recall(topic="prints")` to select the exact group. The positional argument in `m.recall(question)` is always a text query, even when the question matches a topic name. Combine both to look for evidence within a group, as in `m.recall("ink", topic="prints")`.
+Use `m.recall(topic="backups")` to select the exact group. The positional argument in `m.recall(question)` is always a text query, even when the question matches a topic name. Combine both to look for evidence within a group, as in `m.recall("schedule", topic="backups")`.
 
 ### Locate evidence within a source
 
@@ -152,12 +154,12 @@ Processors can run again during dependent replay, a rebuild or historical recons
 | Expression | Scope |
 | --- | --- |
 | `ctx.history()` | Earlier segments of this stream |
-| `ctx.history("bench", limit=1)` | Latest eligible bench segment |
-| `ctx.history(("crew", "bench"), topic=event.topic)` | Both streams, filtered by exact topic if supplied |
+| `ctx.history("notes", limit=1)` | Latest eligible note |
+| `ctx.history(("chat", "notes"), topic=event.topic)` | Both streams, filtered by exact topic if supplied |
 | `ctx.history("*", within=timedelta(minutes=5))` | All permitted streams in a narrower window |
-| `ctx.recall("glaze", streams="notes")` | Ranked matches from earlier notes |
+| `ctx.recall("backup", streams="notes")` | Ranked matches from earlier notes |
 
-Set `Stream(read=("crew", "bench"))` to permit those streams plus the stream itself. The default allows only itself. `read=("*",)` explicitly permits every stream for that user. A disallowed named stream raises `PermissionError`. All calls share at most eight lookups and a total of `Stream.limit` returned hints (default 8, maximum 64). Set the limit to zero to disable history. The lookback defaults to one day.
+Set `Stream("review", read=("chat", "notes"))` to permit those streams plus the stream itself. The default allows only itself. `read=("*",)` explicitly permits every stream for that user. A disallowed named stream raises `PermissionError`. All calls share at most eight lookups and a total of `Stream.limit` returned hints (default 8, maximum 64). Set the limit to zero to disable history. The lookback defaults to one day.
 
 Both methods return frozen hints and share the same read policy, time window, call count and hint budget. `ctx.history()` orders hints newest first. `ctx.recall(question)` ranks local evidence and can follow shared cues and citations for up to two steps. It never invokes an application’s `similarity` callback.
 
@@ -167,29 +169,31 @@ Call history only when needed. In [the project example](../examples/story.py) a 
 
 ### Cite only the evidence a finding uses
 
+The processor reads two notes about backups. Only the failure report supports the finding. `trace` returns the finding itself followed by that report. Correct the report and TiMem runs the processor again. The revised finding cites no earlier note.
+
 ```python
 from datetime import datetime, timedelta, timezone
 from timem import Finding, Memory, Stream
 
 def inspect(event, ctx):
-    matches = ctx.recall("glaze", streams="notes", limit=3)
+    matches = ctx.recall("backup", streams="notes", limit=3)
     for hit in matches:
-        if hit.status == "ready" and "still wet" in hit.text:
-            return Finding("Wait before packing.", citations=(hit.link,))
-    return Finding("Check the tile.", citations=())
+        if hit.status == "ready" and "failed" in hit.text:
+            return Finding("Backup failure found.", citations=(hit.link,))
+    return Finding("No failure found.", citations=())
 
 review = Stream("review", processor=inspect, read=("notes",))
 t = datetime(2025, 1, 1, tzinfo=timezone.utc)
 with Memory(streams=[review]) as m:
-    wet = m.add("Blue glaze still wet.", at=t)
-    m.add("Glaze recipe filed.", at=t + timedelta(minutes=1))
-    m.add("Pack the tile?", stream="review", at=t + timedelta(minutes=2))
+    report = m.add("Backup failed.", at=t)
+    m.add("Backup schedule saved.", at=t + timedelta(minutes=1))
+    m.add("Check backup status.", stream="review", at=t + timedelta(minutes=2))
     decision = m.search(stream="review")[0]
-    assert decision.text == "Wait before packing."
-    assert [s.ref for s in m.trace(decision)[1:]] == [wet]
-    m.update(wet, text="Blue glaze is dry.")
+    assert decision.text == "Backup failure found."
+    assert [s.ref for s in m.trace(decision)[1:]] == [report]
+    m.update(report, text="Backup completed.")
     revised = m.search(stream="review")[0]
-    assert revised.text == "Check the tile."
+    assert revised.text == "No failure found."
     assert revised.basis == ()
 ```
 
@@ -197,21 +201,21 @@ Omit `citations` to link all hints read during that invocation. Supply a tuple o
 
 ## Score visible passages at query time
 
-Pass `Memory(similarity=compare)` to add a signal to the SDK’s local ranking. This example uses character similarity to handle a misspelled print technique. The same typo appears in a draft. The topic filter excludes that draft before scoring.
+Use `Memory(similarity=compare)` to score how closely each passage matches the query. This example uses character similarity to find `database` when the query is misspelled as `databse`. The topic filter removes a draft containing the exact typo before the callback runs.
 
 ```python
 from difflib import SequenceMatcher
 from timem import Memory
 
 def compare(query, passages):
-    assert set(passages) == {"lithograph", "woodcut"}
+    assert set(passages) == {"database", "backup"}
     return [SequenceMatcher(None, query, text).ratio() for text in passages]
 
 with Memory(similarity=compare) as m:
-    target = m.add("lithograph", topic="prints")
-    m.add("woodcut", topic="prints")
-    m.add("lithgraph", topic="drafts")
-    story = m.recall("lithgraph", topic="prints", limit=1)
+    target = m.add("database", topic="keywords")
+    m.add("backup", topic="keywords")
+    m.add("databse", topic="drafts")
+    story = m.recall("databse", topic="keywords", limit=1)
     assert story.sources == (target,)
 ```
 

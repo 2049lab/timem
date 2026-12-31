@@ -10,9 +10,11 @@ from tempfile import TemporaryDirectory
 DOCS = Path(__file__).resolve().parent
 # One expected stdout per Python fence. Silent examples check their own assertions.
 EXAMPLES = {
-    "index.md": ("RX17 build now passes.\n",),
     "start/install.md": ("0.9.0 ready\n",),
     "start/quickstart.md": (
+        "2026-05-07 09:00  Login tests failed\n2026-05-08 09:00  Login tests passed\nLogin tests passed\n",
+    ),
+    "guides/cross-stream.md": (
         "Before: ['run.wav']\n"
         "After: ['run.wav', 'ci.png', 'ci.log']\n"
         "Episodes: ['started', 'changed']\n"
@@ -20,7 +22,7 @@ EXAMPLES = {
     ),
     "guides/production.md": ("[1, 2]\n",),
     "concepts/streams.md": (
-        "2026-05-07 started RX17 Hold <- ci, chat\n2026-05-08 changed RX17 Ready <- ci\n",
+        "2026-05-07 App release on hold ['tests', 'chat']\n2026-05-08 App release ready ['tests']\n",
     ),
     "concepts/memory.md": ("",),
     "concepts/time.md": ("",),
@@ -67,7 +69,7 @@ def check(page: Path, outputs: tuple[str, ...]) -> None:
                 sample = f"`{expected.strip()}`"
             if sample not in text:
                 raise SystemExit(f"{label} missing documented output {expected!r}")
-        if page.name != "quickstart.md" and "assert " not in code:
+        if "assert " not in code:
             raise SystemExit(f"{label} must check its result")
         run(label, code, expected)
 

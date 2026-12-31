@@ -1,35 +1,55 @@
 ---
-description: See how TiMem aligns media, connects episodes across days, retrieves original evidence and revises conclusions when records change.
+description: TiMem connects records from different sources into histories. An application can read the current state, see how it changed and inspect the evidence for each change.
 ---
 
 # Features
 
-One experiment can leave three different records. One test can run again tomorrow. TiMem groups observations of the same occurrence and connects separate occurrences into a history you can query. The first five examples run locally without a model.
+## Multiple streams on one timeline {#multimodal}
 
-## Match a spoken instruction to a measurement {#multimodal}
+Conversations, documents, audio, images and sensor readings can arrive independently. Each [stream](concepts/streams.md) processes its own inputs. TiMem orders the results by event time, so each source can sync at its own pace.
 
-When the operator said “Rotate the prism,” which signal changed? In the [optics experiment](sequences.md), a frame changes and the voltage rises from 1 to 4 V during the same second. Each measurement points back to its original samples.
+For tracks from the same recording, TiMem can [align speech, frames and measurements by timecode](sequences.md). An application can find what was on screen during an utterance even when the transcript and frame description share no keywords.
 
-For separate tracks, supply a shared recording URI and aligned timestamps. A frame can then lead to the matching utterance even if their descriptions share no words. Timing alone cannot establish cause.
+## Cross-stream grouping and state tracking {#history}
 
-## Connect episodes across days {#history}
+On each write, TiMem uses time, identifiers and content clues to connect records at two levels.
 
-In the [Quickstart](start/quickstart.md), a checkout test recording shares no distinctive words with the next day’s payment callback log. A screenshot caption mentions both. TiMem connects the records into one history and keeps the two results in separate episodes. [Historical snapshots](concepts/time.md) show the grouping before the screenshot arrived.
+- An **episode** (`Episode`) groups segments from different streams that describe one occurrence.
+- A **memory** (`Story`) links successive episodes about the same subject. It preserves the sequence of changes and the latest state supported by evidence.
 
-## Follow a clue back to the original {#evidence}
+Applications can write records without assigning topics in advance. The default [grouping rules](concepts/memory.md#how-grouping-works) can miss a connection or group unrelated records together.
 
-Ask about [Kestrel](../examples/untagged.py). An application names permit QX31, a chat links QX31 to RX17, and an older document explains why RX17 was denied. Correct the chat and the old refusal drops out of the current answer.
+## Retrieval at different levels of detail {#ranking}
 
-A short overview can omit important details. In a [synthetic replay of 2,400 hourly reports](retention.md), one repair fell outside both the overview and the 1,000-source page. Three targeted queries recovered all three repairs. Each [excerpt](reference/types.md) identifies the source revision and location for verification.
+Four operations read the same underlying data.
 
-## Rank decisions ahead of suggestions {#ranking}
+| Question | Call | Result |
+| --- | --- | --- |
+| Which passages match the query? | `search()` | Matching segments |
+| What happened during a time window? | `timeline()` | Episodes in chronological order |
+| How did a subject evolve? | `memories()` | Episodes and current state for each memory |
+| What evidence would help answer a question? | `recall()` | Evidence and context selected across relevant memories |
 
-The [Atlas example](retrieval-pipeline.md) returns a MySQL suggestion for a catch-up and the earlier PostgreSQL decision for a design review. Label messages on write, then change the ranking per query. Only retrieved candidates can move up.
+For an individual search or recall, [adjust the ranking](concepts/retrieval.md#rank-results) by time, relevance or application rules. Changing the order of results leaves the stored grouping intact.
 
-## Revisit a decision when evidence arrives late {#replay}
+## Trace a result to its source {#evidence}
 
-At 17:00, a [sound check review](../examples/connector.py) finds no result. TiMem remembers the time window the [processor](processors.md) checked. When the 16:45 report arrives, changes or gets withdrawn, TiMem reruns dependent processors. Correcting the report clears the check. Withdrawing it puts the review back on hold. Grouping can also change from the earliest affected event onward.
+Every segment identifies its source and version. When the input includes coordinates, applications can [locate a specific message, field or time range](reference/types.md#trace-and-locate) within that source.
 
-## Track a question as methods change {#readers}
+When a processor cites other segments in its output, `trace()` follows those citations through earlier results. **Grouping connects related content. Citations identify the evidence a result used.**
 
-Add [optional models](models.md) for captions, transcription or grouping. For longer histories, the offline [intention reader](directions.md) distinguishes a renewed wish from an explicit report of restarting. The [pursuit reader](pursuits.md) uses a model you supply to read new evidence independently, then compare it with earlier attempts and counterexamples. An inferred goal still needs the person's confirmation.
+## Historical views and automatic updates {#replay}
+
+TiMem records both when an event happened and when the system learned about each version. Use `start` and `end` to select an event window. Use [`as_of`](concepts/time.md) to see what was known at a given time.
+
+When a processor reads another stream, TiMem remembers the time range it checked, even if it found nothing. Late records, corrections and withdrawals cause TiMem to [rerun affected processors](processors.md) and update the relevant histories.
+
+## Short context with access to original records {#context}
+
+An overview keeps references to the start of a history, key changes and recent records. Applications can retrieve details from local storage as needed without sending the entire history to a model. See [how TiMem keeps evidence in long histories](architecture.md#how-a-long-history-keeps-its-evidence).
+
+## Local storage and extensions {#readers}
+
+The core library uses Python and SQLite. Writing, grouping, retrieval and tracing run offline without a model or API key. Applications can [define stream processors](processors.md) and [add models](models.md) for transcription, image descriptions or grouping.
+
+[Quickstart](start/quickstart.md) · [Design principles](concepts/design.md) · [Python API](reference/index.md)

@@ -1,19 +1,19 @@
 # 定义数据流的处理规则 {#teach-a-stream}
 
-一条数据流对应一类有特定格式、产生节奏和解读方式的材料。可以选择内置类型、添加按字面匹配的阶段规则，或提供可调用对象。不同数据流可以共用同一种类型。
+数据流指定 TiMem 怎样处理输入。流的名称用来区分输入，`kind` 决定使用哪个内置解析器。多条流可以共用一个解析器。给消息打标签时可以设置前缀规则，需要自行处理内容时可以编写处理器。
 
-运行 `python -m pip install timem-core` 安装。下面的数据流会在消息到达时标记构建失败。这样，一次查询可以优先返回失败记录，另一次查询则显示最新进展。
+运行 `python -m pip install timem-core` 安装。下例用 `failure`（失败）标记所有以 `Failed:` 开头的上传消息。第一次搜索返回最新的重试记录，第二次让失败记录排在前面，方便查看上传失败的原因。
 
 ```python
 from timem import Memory, RetrievalPipeline, Stream
 
-builds = Stream("builds", "chat", rules=(("Failed:", "failure"),))
+uploads = Stream("uploads", "chat", rules=(("Failed:", "failure"),))
 failures = RetrievalPipeline(prefer_stages=("failure",))
-with Memory(streams=[builds]) as m:
-    error = m.add(["Failed: RX17 timeout"], stream="builds", at="2025-01-02T12:00:00Z")
-    retry = m.add(["Retrying RX17"], stream="builds", at="2025-01-02T12:01:00Z")
-    assert m.search("RX17", limit=1)[0].ref == retry
-    hit, = m.search("RX17", pipeline=failures, limit=1)
+with Memory(streams=[uploads]) as m:
+    error = m.add(["Failed: upload timed out"], stream="uploads", at="2025-01-02T12:00:00Z")
+    retry = m.add(["Retrying upload"], stream="uploads", at="2025-01-02T12:01:00Z")
+    assert m.search("upload", limit=1)[0].ref == retry
+    hit, = m.search("upload", pipeline=failures, limit=1)
     assert hit.ref == error and hit.points[0].stage == "failure"
 ```
 
@@ -68,23 +68,25 @@ with Memory(streams=[Stream("meter", want=("observations",))], recognizers=model
 
 可以向 `add` 传入字符串列表、消息列表或单个 `{"role": "user", "content": "Ready?"}` 对象。SDK 将各条发言保存在 `event.data["messages"]` 中。其他来源字段可以通过 `data` 传入。修改对话时调用 `m.update(ref, messages=new_turns)`，会替换所有发言并保留这些附加字段。自定义数据流未配置类型且没有顶层文本时，也能识别消息列表。
 
+第一个问题和回复属于同一片段，第二个问题另起一段。图片仍是 `pending`（待处理），金额来自传入的回复。
+
 ```python
 from timem import Memory
 
 turns = [
     {"role": "user", "content": [
-        {"type": "text", "text": "Is this glaze dry?"},
-        {"type": "image_url", "image_url": {"url": "file:tile.jpg"}},
+        {"type": "text", "text": "What is the receipt total?"},
+        {"type": "image_url", "image_url": {"url": "file:receipt.jpg"}},
     ]},
-    {"role": "assistant", "content": "Check the edge first."},
-    {"role": "user", "content": "What time does the studio open?"},
+    {"role": "assistant", "content": "The total is 20 dollars."},
+    {"role": "user", "content": "How do I request a refund?"},
 ]
 with Memory() as m:
-    ref = m.add(turns, stream="workshop")
-    first, = m.search("glaze")
+    ref = m.add(turns, stream="chat")
+    first, = m.search("receipt")
     assert first.points[0].locator == "$.messages[0].content[0].text"
-    assert first.points[1].text == "assistant: Check the edge first."
-    assert m.search("studio")[0].part != first.part
+    assert first.points[1].text == "assistant: The total is 20 dollars."
+    assert m.search("refund")[0].part != first.part
     attachment = next(s for s in m.search() if s.status == "pending")
     assert attachment.locator == "$.messages[0].content[1]"
     assert m.get(ref).data["messages"] == turns
@@ -101,6 +103,8 @@ with Memory() as m:
 
 处理器是一个可调用对象，接收 `Event` 和一个仅在本次调用中有效的 `Context`，返回单个 `Finding` 或可迭代对象。返回空的可迭代对象时，输入保留为待处理状态。用 `ctx.default()` 获取内置处理结果，用 `ctx.guide` 读取可选的指令字符串。只有你编写的代码或[配置好的模型](models.md)会解读这些指令。
 
+下面的处理器沿用内置文档解析器，将文档的 `collection` 字段用作主题。缺少该字段时，沿用事件的主题。
+
 ```python
 from dataclasses import replace
 from timem import Memory, Stream
@@ -111,11 +115,11 @@ def index_pages(event, ctx):
 
 catalog = Stream("catalog", "document", processor=index_pages)
 with Memory(streams=[catalog]) as m:
-    m.add(stream="catalog", data={"collection": "prints", "sections": ["Ink", "Paper"]})
-    assert len(m.recall(topic="prints").sources) == 1
+    m.add(stream="catalog", data={"collection": "backups", "sections": ["Schedule", "Storage"]})
+    assert len(m.recall(topic="backups").sources) == 1
 ```
 
-用 `m.recall(topic="prints")` 精确选择该主题下的记录。`m.recall(question)` 的位置参数始终表示文本查询，即使问题与主题名称相同也如此。结合两者就能在指定主题内查找证据，例如 `m.recall("ink", topic="prints")`。
+用 `m.recall(topic="backups")` 精确选择该主题下的记录。`m.recall(question)` 的位置参数始终表示文本查询，即使问题与主题名称相同也如此。结合两者就能在指定主题内查找证据，例如 `m.recall("schedule", topic="backups")`。
 
 ### 定位来源中的证据 {#locate-evidence-within-a-source}
 
@@ -150,12 +154,12 @@ with Memory(streams=[Stream("meter", processor=marker)]) as m:
 | 表达式 | 读取范围 |
 | --- | --- |
 | `ctx.history()` | 当前流中更早的片段 |
-| `ctx.history("bench", limit=1)` | `bench` 流中符合条件的最新片段 |
-| `ctx.history(("crew", "bench"), topic=event.topic)` | 同时读取两条流，若提供主题则按主题精确筛选 |
+| `ctx.history("notes", limit=1)` | `notes` 流中符合条件的最新片段 |
+| `ctx.history(("chat", "notes"), topic=event.topic)` | 同时读取两条流，若提供主题则按主题精确筛选 |
 | `ctx.history("*", within=timedelta(minutes=5))` | 在更短的时间窗口内读取所有获准访问的流 |
-| `ctx.recall("glaze", streams="notes")` | 对较早的笔记进行检索，按相关性返回命中 |
+| `ctx.recall("backup", streams="notes")` | 对较早的笔记进行检索，按相关性返回命中 |
 
-设置 `Stream(read=("crew", "bench"))` 后，可以读取这两条流以及当前流。默认只允许读取当前流。`read=("*",)` 明确允许读取该用户的所有流。指定无权访问的流会抛出 `PermissionError`。一次处理过程中，所有调用合计最多查询 8 次，返回的线索总数受 `Stream.limit` 限制（默认 8 条，最多 64 条）。将上限设为零可禁用历史读取。默认回看一天。
+设置 `Stream("review", read=("chat", "notes"))` 后，可以读取这两条流以及当前流。默认只允许读取当前流。`read=("*",)` 明确允许读取该用户的所有流。指定无权访问的流会抛出 `PermissionError`。一次处理过程中，所有调用合计最多查询 8 次，返回的线索总数受 `Stream.limit` 限制（默认 8 条，最多 64 条）。将上限设为零可禁用历史读取。默认回看一天。
 
 两个方法都返回不可变的线索，共用读取策略、时间窗口、调用次数和线索数量上限。`ctx.history()` 按时间从新到旧排列线索。`ctx.recall(question)` 对本地证据排序，可以沿共享线索和引用追溯最多两步。它不会调用应用的 `similarity` 回调。
 
@@ -165,29 +169,31 @@ with Memory(streams=[Stream("meter", processor=marker)]) as m:
 
 ### 只引用处理结果实际使用的证据 {#cite-only-the-evidence-a-finding-uses}
 
+处理器读到两条备份笔记，只有失败报告能支持判断。`trace` 返回的第一项是判断本身，后面只列出这份报告。更正报告后，TiMem 会重新运行处理器。更新后的结果不再引用之前的笔记。
+
 ```python
 from datetime import datetime, timedelta, timezone
 from timem import Finding, Memory, Stream
 
 def inspect(event, ctx):
-    matches = ctx.recall("glaze", streams="notes", limit=3)
+    matches = ctx.recall("backup", streams="notes", limit=3)
     for hit in matches:
-        if hit.status == "ready" and "still wet" in hit.text:
-            return Finding("Wait before packing.", citations=(hit.link,))
-    return Finding("Check the tile.", citations=())
+        if hit.status == "ready" and "failed" in hit.text:
+            return Finding("Backup failure found.", citations=(hit.link,))
+    return Finding("No failure found.", citations=())
 
 review = Stream("review", processor=inspect, read=("notes",))
 t = datetime(2025, 1, 1, tzinfo=timezone.utc)
 with Memory(streams=[review]) as m:
-    wet = m.add("Blue glaze still wet.", at=t)
-    m.add("Glaze recipe filed.", at=t + timedelta(minutes=1))
-    m.add("Pack the tile?", stream="review", at=t + timedelta(minutes=2))
+    report = m.add("Backup failed.", at=t)
+    m.add("Backup schedule saved.", at=t + timedelta(minutes=1))
+    m.add("Check backup status.", stream="review", at=t + timedelta(minutes=2))
     decision = m.search(stream="review")[0]
-    assert decision.text == "Wait before packing."
-    assert [s.ref for s in m.trace(decision)[1:]] == [wet]
-    m.update(wet, text="Blue glaze is dry.")
+    assert decision.text == "Backup failure found."
+    assert [s.ref for s in m.trace(decision)[1:]] == [report]
+    m.update(report, text="Backup completed.")
     revised = m.search(stream="review")[0]
-    assert revised.text == "Check the tile."
+    assert revised.text == "No failure found."
     assert revised.basis == ()
 ```
 
@@ -195,21 +201,21 @@ with Memory(streams=[review]) as m:
 
 ## 查询时为可见文本片段打分 {#score-visible-passages-at-query-time}
 
-传入 `Memory(similarity=compare)`，可以为 SDK 的本地排序增加一项评分依据。下例用字符相似度处理拼写有误的版画技法名称。一份草稿里也出现了同样的拼写错误，主题筛选会在评分前排除这份草稿。
+通过 `Memory(similarity=compare)` 给每个候选片段打分。这里用字符相似度，让拼错的 `databse` 也能找到 `database`。一份草稿含有完全相同的拼写错误，主题筛选会在调用评分函数之前排除它。
 
 ```python
 from difflib import SequenceMatcher
 from timem import Memory
 
 def compare(query, passages):
-    assert set(passages) == {"lithograph", "woodcut"}
+    assert set(passages) == {"database", "backup"}
     return [SequenceMatcher(None, query, text).ratio() for text in passages]
 
 with Memory(similarity=compare) as m:
-    target = m.add("lithograph", topic="prints")
-    m.add("woodcut", topic="prints")
-    m.add("lithgraph", topic="drafts")
-    story = m.recall("lithgraph", topic="prints", limit=1)
+    target = m.add("database", topic="keywords")
+    m.add("backup", topic="keywords")
+    m.add("databse", topic="drafts")
+    story = m.recall("databse", topic="keywords", limit=1)
     assert story.sources == (target,)
 ```
 

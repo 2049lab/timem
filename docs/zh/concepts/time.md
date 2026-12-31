@@ -4,18 +4,20 @@ description: 用事件区间和历史快照区分迟到、更正与逻辑删除�
 
 # 事件时间与观测时间 {#event-time-and-observation-time}
 
-RX17 检查在 09:00 UTC 运行。要查某段时间内做过哪些检查，用 `start` 和 `end` 限定事件时间。要查某一时刻已经收到哪一版报告，用 `as_of` 指定查询时点。
+**事件时间**记录事情何时发生，**观测时间**记录何时得知这一版内容。更正报告时，事件发生的时间可以保持不变。
 
-## 对比 RX17 的历史快照 {#replay}
+回查历史时，先用 `as_of` 确定截止时点可见的版本，再用 `start` 和 `end` 按事件时间筛选其中的证据。
 
-每个版本的检查时间都是 09:00。下表展示查询结果如何随快照截止时间变化。
+## 对比历史快照 {#replay}
 
-| `as_of`（UTC） | 截至此时已知的信息 | `search("RX17")` |
+一次备份在 09:00 UTC 结束。各版报告的事件时间都是 09:00。下表列出在不同截止时点搜索 `"backup"` 的结果。
+
+| `as_of`（UTC） | 报告状态 | 搜索结果 |
 | --- | --- | --- |
-| 10:00 | 报告尚未到达 | `[]` |
-| 11:00 | 收到初报 | v1 · `RX17 passed` |
-| 12:00 | 收到更正，检查结果变为失败 | v2 · `RX17 failed` |
-| 13:00 | 报告已逻辑删除 | `[]` |
+| 10:00 | 尚未收到 | `[]` |
+| 11:00 | 收到初报 | v1 · `Backup succeeded` |
+| 12:00 | 收到更正 | v2 · `Backup failed` |
+| 13:00 | 已逻辑删除 | `[]` |
 
 ## 写入时记录两种时间 {#record-both-clocks}
 
@@ -40,21 +42,20 @@ def hour(h):
     return f"2025-01-07T{h:02d}:00:00Z"
 
 with Memory() as m:
-    v1 = m.add("RX17 passed", source="run-17",
-               at=hour(9), observed_at=hour(11))
-    v2 = m.update(v1, text="RX17 failed", observed_at=hour(12))
+    v1 = m.add("Backup succeeded", at=hour(9), observed_at=hour(11))
+    v2 = m.update(v1, text="Backup failed", observed_at=hour(12))
     v3 = m.delete(v2, observed_at=hour(13))
 
-    assert not m.search("RX17", as_of=hour(10))
-    assert m.search("RX17", as_of=hour(11))[0].ref == v1
-    assert m.search("RX17", as_of=hour(12), end=hour(9))[0].ref == v2
-    assert not m.search("RX17", as_of=hour(13))
+    assert not m.search("backup", as_of=hour(10))
+    assert m.search("backup", as_of=hour(11))[0].ref == v1
+    assert m.search("backup", as_of=hour(12), end=hour(9))[0].ref == v2
+    assert not m.search("backup", as_of=hour(13))
 
-    assert m.get(v1, as_of=hour(13)).text == "RX17 passed"
+    assert m.get(v1, as_of=hour(13)).text == "Backup succeeded"
     assert [e.ref for e in m.versions(v1, as_of=hour(13))] == [v1, v2, v3]
 ```
 
-中午查询时，即使把事件范围限定到 09:00，仍能读到更正后的结果，因为检查的结束时间没变。到了 13:00，普通查询就查不到这份报告了。`delete()` 只追加一条删除记录，旧版本和已保存的原始字节仍然保留。审计时可以用 `get()` 读取指定版本，或用 `versions()` 列出符合两项时间限制的所有版本。
+中午查询时，`end=hour(9)` 限定的是备份时间，因此仍能读到更正后的报告。到了 13:00，普通查询就查不到这份报告了。`delete()` 只追加一条删除记录，旧版本和已保存的原始字节仍然保留。审计时可以用 `get()` 读取指定版本，或用 `versions()` 列出符合两项时间限制的所有版本。
 
 ## 快照如何选择版本 {#how-a-snapshot-is-selected}
 

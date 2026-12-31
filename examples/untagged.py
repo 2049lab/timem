@@ -1,45 +1,53 @@
-"""Start with a question. Follow the names that changed along the way."""
+"""Trace a reported cause of failed orders and compare it with a corrected diagnosis."""
 
 from datetime import datetime, timedelta, timezone
 
 from timem import Memory
 
-t = datetime(2024, 1, 3, tzinfo=timezone.utc)
+t = datetime(2025, 1, 1, tzinfo=timezone.utc)
 day = timedelta(days=1)
 
 with Memory(user="reader") as m:
-    origin = m.add(
-        "Permit RX17 was denied because the ramp was too steep.",
+    report = m.add(
+        "The database connection pool reached its limit.",
         stream="document",
         at=t,
         observed_at=t,
     )
-    thread = m.add(
-        [
-            {"role": "user", "content": "Did we replace RX17?"},
-            {"role": "assistant", "content": "Yes. QX31 is the new permit."},
-            {"role": "user", "content": "How many seats do we need for dinner?"},
-        ],
-        at=t + 42 * day,
-        observed_at=t + 42 * day,
+    messages = [
+        {"role": "user", "content": "What caused the checkout service outage?"},
+        {"role": "assistant", "content": "The database connection pool was full."},
+        {"role": "user", "content": "When is the next deployment?"},
+    ]
+    thread = m.add(messages, at=t + day, observed_at=t + day)
+    now = t + 2 * day
+    m.add("The next deployment starts at noon.", at=now, observed_at=now)
+    note = m.add(
+        "Orders failed during the checkout service outage.",
+        at=now,
+        observed_at=now,
     )
-    now = t + 191 * day
-    m.add("Meet for dinner at seven.", at=now, observed_at=now)
-    application = m.add("Kestrel applied with QX31.", at=now, observed_at=now)
 
-    question = "What happened with Kestrel?"
-    # One question follows QX31 back through RX17 to the original refusal.
+    question = "Why did orders fail?"
+    # Only the note mentions orders. The chat connects the outage to the pool.
+    assert [hit.ref for hit in m.search("orders")] == [note]
     story = m.recall(question)
+    print("Before correction")
     print(story.overview)
-    assert story.sources == (origin, thread, application)
-    assert "dinner" not in story.overview
+    assert story.sources == (report, thread, note)
+    assert "deployment" not in story.overview
     assert len(story.overview) <= 2000
 
     reply = story.episodes[1].segments[0].points[1]
     assert reply.locator == "$.messages[1].content"
     assert m.get(thread).data["messages"][1]["content"] in reply.text
 
-    # Correct the bridge without overwriting what the team knew earlier.
-    m.update(thread, messages=["QX31 replaced YT52."], observed_at=now + day)
-    assert origin not in m.recall(question).sources
-    assert origin in m.recall(question, as_of=now).sources
+    # Correct the diagnosis while keeping the original reply in the earlier snapshot.
+    corrected = {"role": "assistant", "content": "An expired certificate caused the outage."}
+    m.update(thread, messages=[messages[0], corrected, messages[2]], observed_at=now + day)
+    revised = m.recall(question)
+    print("After correction")
+    print(revised.overview)
+    assert report not in revised.sources
+    assert corrected["content"] in revised.overview
+    assert m.recall(question, as_of=now).sources == story.sources

@@ -124,12 +124,12 @@ def test_example_can_be_replayed_and_edited_without_changing_code(
 
     original = run()
     assert "[unknown]" in original and "[open]" in original
-    assert "With ranking  [decision] 拍板：Atlas 改用 PostgreSQL。" in original
-    assert "On Jan 1  [decision] 拍板：Atlas 使用 SQLite。" in original
+    assert "With ranking  [decision] 拍板：改用 PostgreSQL 数据库。" in original
+    assert "On Jan 1  [decision] 拍板：使用 SQLite 数据库。" in original
     path = tmp_path / "project.json"
     path.write_text(run("--export"), encoding="utf-8")
     assert run("--config", str(path)) == original
     config = json.loads(path.read_text(encoding="utf-8"))
     config["pipeline"]["prefer_stages"] = ["open"]
     path.write_text(json.dumps(config), encoding="utf-8")
-    assert "With ranking  [open] 建议：Atlas 可以尝试 MySQL。" in run("--config", str(path))
+    assert "With ranking  [open] 建议：试试 MySQL 数据库。" in run("--config", str(path))

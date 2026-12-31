@@ -10,9 +10,9 @@ Use TiMem to follow a subject across time and across sources. Write messages, tr
 
 | Requirement | Starting point |
 | --- | --- |
-| Check which reports were available when a decision was made | Set `observed_at` on each revision and [query with `as_of`](../concepts/time.md). |
+| See what was known at an earlier time | Record `observed_at` for each version and [query with `as_of`](../concepts/time.md). |
 | Verify a result against its source | Keep the hit’s `ref` and the query cutoff. [Open that revision](../reference/reading.md#get-versions-and-content) with `get`. |
-| Rank an approved decision above a later suggestion | [Label messages with `Stream` and rank them with `RetrievalPipeline`](install.md#verify-the-installation). |
+| Change result order for one query | [Apply a ranking policy to a search or recall](../concepts/retrieval.md#rank-results). |
 | Follow related events across logs, messages and transcripts | Use [`memories`](../concepts/memory.md) to inspect episodes and the latest supported state. |
 | Collect cited excerpts for a question | Use [`recall`](../reader.md) and resolve its passage references before presenting an answer. |
 

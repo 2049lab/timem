@@ -1,0 +1,129 @@
+---
+const zh = Astro.locals.starlightRoute.lang === 'zh-CN'
+const t = (en: string, cn: string) => zh ? cn : en
+const rows = [
+  [t('Messages','聊天消息'), 'M1 2h14v9H6l-5 4z M5 5.5h6 M5 8h3'],
+  [t('Documents','文档版本'), 'M3 1h7l4 4v10H3z M10 1v5h4 M6 9h5 M6 12h3'],
+  [t('Audio','录音片段'), 'M1 7v2 M4.5 4v8 M8 1v14 M11.5 5v6 M15 7v2'],
+  [t('Screen','屏幕画面'), 'M1 2h14v10H1z M8 12v3 M5 15h6']
+]
+const other = [[0,.26],[0,.45],[0,.52],[0,.91],[1,.05],[1,.13],[1,.63],[1,.80],
+  [2,.37],[2,.40],[2,.60],[2,.96],[3,.04],[3,.10],[3,.54],[3,.58],[3,.93]]
+const episodes = [
+  { label:t('First episode','第一次经历'), center:.25, hits:[[0,.08],[1,.29],[2,.20],[3,.36]] },
+  { label:t('Next episode','第二次经历'), center:.75, hits:[[0,.86],[1,.71],[3,.65]] }
+]
+const rowY = (row:number) => 69 + row*41
+const line = (x:number,y:number,to:number,end:number) =>
+  'M'+x+' '+y+' C'+x+' '+(y+(end-y)*.76)+' '+to+' '+(end-Math.min(38,(end-y)*.65))+' '+to+' '+end
+---
+<figure class="model" data-pagefind-ignore>
+  <button type="button" aria-label={t('Pause animation','暂停动画')} data-pause={t('Pause animation','暂停动画')} data-play={t('Play animation','播放动画')}>
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+      <path class="pause" d="M7 4v12M13 4v12" stroke="currentColor" stroke-width="2.2"/>
+      <path class="play" d="M5 3L16 10 5 17Z" fill="currentColor"/>
+    </svg>
+  </button>
+  <svg class="overview" role="img" aria-label={t('Records from four streams form two episodes about the same subject. Unrelated records remain in their streams.','四条流中的相关片段组成两次经历，两次经历串成一段记忆。灰点代表无关记录。')}>
+    {[false,true].map(small => {
+      const width = small ? 380 : 680
+      const left = small ? 91 : 141
+      const x = (ratio:number) => left + (width-20-left)*ratio
+      return (
+        <svg class={small?'compact':'wide'} viewBox={'0 0 '+width+' 350'}>
+          <text class="head" x={small?13:20} y="32">{t('Streams','数据流')}</text>
+          <text class="sub" x={left} y="32">{t('Time','时间')}</text>
+          <path class="axis" d={'M'+(left+44)+' 27H'+(width-59)+'l-5 -4m5 4-5 4'}/>
+          {rows.map(([label, icon],i) => (
+            <g transform={'translate(0 '+rowY(i)+')'}>
+              {!small && <path class="icon" d={icon} transform="translate(20 -8)"/>}
+              <text x={small?13:45} y="5">{label}</text>
+              <path class="track" d={'M'+left+' 0H'+x(1)}/>
+            </g>
+          ))}
+          {other.map(([row,ratio]) => <circle cx={x(ratio)} cy={rowY(row)} r="3.5" class="muted"/>)}
+          <text x={small?13:20} y="260" class="head">{t('Episodes','经历')}</text>
+          <text x={small?13:20} y="321" class="head">{t('Story','记忆')}</text>
+          {episodes.map(({label,center,hits},i) => (
+            <g class={i?'second':'first'}>
+              {hits.map(([row,ratio],j) => (
+                <g>
+                  <path class="glow" d={line(x(ratio),rowY(row),x(center),239)}/>
+                  <path class="thread" d={line(x(ratio),rowY(row),x(center),239)}/>
+                  <path class="pulse" pathLength="100" style={'--offset:'+(-.6*j-i-.1)+'s'} d={line(x(ratio),rowY(row),x(center),239)}/>
+                  <circle class="ring" r="11" cx={x(ratio)} cy={rowY(row)}/>
+                  <circle class="dot" r="6.5" cx={x(ratio)} cy={rowY(row)}/>
+                </g>
+              ))}
+              <path class="thread" d={line(x(center),271,x(.5),300)}/>
+              <path class="pulse" pathLength="100" style={'--offset:'+(i?-3.4:-2.2)+'s'} d={line(x(center),271,x(.5),300)}/>
+              <rect class="chip" x={x(center)-(small?53:72)} y="239" width={small?106:144} height="32" rx="8"/>
+              <text class="label" y="260" x={x(center)} text-anchor="middle">{label}</text>
+            </g>
+          ))}
+          <rect class="story" x={x(.5)-(small?68:90)} y="300" width={small?136:180} height="32" rx="8"/>
+          <text class="end" y="321" x={x(.5)} text-anchor="middle">{t('One history','同一件事的历史')}</text>
+        </svg>
+      )
+    })}
+  </svg>
+  <figcaption>{t('Color marks the records that belong to each episode. Gray dots are unrelated.','两种颜色分别标出两次经历。灰色记录与这件事无关。')}</figcaption>
+</figure>
+<script is:inline>
+  {
+    const figure = document.currentScript.previousElementSibling
+    const control = figure.querySelector('button')
+    function setPaused(paused) {
+      figure.classList.toggle('paused', paused)
+      const label = paused ? control.dataset.play : control.dataset.pause
+      control.setAttribute('aria-label', label)
+      control.title = label
+    }
+    setPaused(matchMedia('(prefers-reduced-motion: reduce)').matches)
+    control.onclick = () => setPaused(!figure.classList.contains('paused'))
+  }
+</script>
+<style>
+  .model {
+    --blue:#385fda;--sea:#008777;--faint:#646d7c;--line:#cdd4df;--grid:#b6c1d13b;--paper:var(--background);
+    position:relative;container-type:inline-size;margin:1.5rem 0 2rem;isolation:isolate;
+    border:1px solid color-mix(in srgb,var(--line) 74%,transparent);border-radius:12px;overflow:hidden;
+    background:radial-gradient(circle at center,var(--grid) .7px,transparent .9px) 0 0/13px 13px,var(--paper);
+    box-shadow:0 1px 3px #0b1a3009,0 5px 20px #0b1a3004;
+  }
+  :global([data-theme=dark]) .model {--blue:#94adff;--sea:#62d2b3;--faint:#a3a9b5;--line:#414858;--grid:#7886a32e;--paper:#141518;}
+  button {
+    position:absolute;right:10px;top:8px;border:0;border-radius:6px;cursor:pointer;background:transparent;color:var(--faint);
+    width:32px;height:32px;display:grid;place-items:center;
+  }
+  button:hover {background:var(--muted);color:var(--foreground)}
+  .play,.paused .pause,.compact {display:none}
+  .paused .play {display:block}
+  .overview {display:block;aspect-ratio:680/350;width:100%;height:auto;}
+  @container(max-width:530px) {
+    .overview {aspect-ratio:380/350;}
+    .wide {display:none}
+    .compact {display:block}
+  }
+  text {font:480 15px var(--sl-font,system-ui);fill:var(--foreground)}
+  .head,.label,.end {font-weight:610}
+  .sub {font-size:13px;fill:var(--faint);}
+  .compact :is(.label,.head,text) {font-size:13.5px;}
+  .icon,.track,.thread,.axis,.pulse,.glow {fill:none;stroke:var(--line);stroke-linecap:round;stroke-linejoin:round}
+  .icon {stroke:var(--faint);stroke-width:1.4}
+  .muted {fill:var(--line)}
+  .first {color:var(--blue)}
+  .second {color:var(--sea)}
+  .chip {stroke:currentColor;stroke-opacity:.32;fill:currentColor;fill-opacity:.07}
+  .story {fill:var(--foreground)}
+  .end {fill:var(--background)}
+  .ring {fill:currentColor;opacity:.11}
+  .dot {fill:currentColor;stroke:var(--paper);stroke-width:2}
+  .thread,.glow,.pulse {stroke:currentColor}
+  .thread {opacity:.63;stroke-width:1.55}
+  .glow {opacity:.048;stroke-width:7}
+  .pulse {stroke-dasharray:12 88;stroke-width:3;animation:travel 3.6s cubic-bezier(.38,.16,.52,.9) var(--offset) infinite;}
+  @keyframes travel {from{stroke-dashoffset:12}to{stroke-dashoffset:-88}}
+  .paused .pulse {animation-play-state:paused}
+  figcaption {color:var(--faint);border-top:1px solid var(--line);padding:11px 18px;font-size:13px;line-height:1.55;background:var(--paper)}
+</style>

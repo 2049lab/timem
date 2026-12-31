@@ -1,67 +1,74 @@
 ---
-description: Follow an input from a versioned source to a searchable segment, an episode and a memory, then check the original evidence.
+description: See how one app release spans several streams and episodes, then trace a failed test to the exact line of a transcript.
 ---
 
 # From sources to memories
 
-A **stream** organizes inputs. A **history** organizes events by subject. One stream can cover many subjects and a single subject can span many streams.
+A **stream** groups records by where they come from. A **memory** connects records about the same subject across streams and over time.
+
+In the diagram, chat, tests, releases and notes each have a stream. The six records form three episodes and two memories.
+
+- **First day (A, C, D).** A chat message announces the start of the release. A test fails, so the release is put on hold.
+- **Next day (E, F).** The test passes and the app is ready to release. This is a second episode in the same release history.
+- **Separate task (B).** The note about updating documentation belongs to its own memory, even though it arrived on the first day.
+
+[Run the full example](streams.md) to see which records each release check used.
 
 | Object | Interface | Meaning |
 | --- | --- | --- |
 | `Stream` | `Memory(streams=...)` | A named input with a format, processor and read policy. |
-| `Event` | `get(ref)` | One version of a source in a stream, including its time and original data. |
-| `Segment` | `search()` | A searchable unit with one direct source. |
-| `Episode` | `timeline()` | Related segments of a single occurrence, possibly across streams. |
-| `Story` | `memories()` | An evolving history with the latest supported state. |
-
-In the diagram A through F label six events in time order. Brackets give the segment number. A, C and D come from three streams and form one episode. E and F describe the next day’s rerun. B belongs to a different subject. [Run the example](streams.md) to compare streams, episodes and stored histories.
+| `Event` | `get(ref)` | One version of a source, with its time and original data. |
+| `Segment` | `search()` | A searchable piece of one source. |
+| `Episode` | `timeline()` | Related segments from one occurrence. |
+| `Story` | `memories()` | One history with its latest supported state. |
 
 ## How a source produces multiple segments {#choose-what-can-be-corrected}
 
-A recording can contain multiple utterances. Here the built-in `audio` stream reads an existing transcript, and `notes` handles plain text. A **source** identifies one input within a user's stream. Give it a stable ID if you need to retry or correct it.
+The brackets in the diagram show segment numbers. Each record there has just one segment, numbered `0`. A recording can contain several utterances. Each can be searchable even when the whole recording is corrected as one **source**.
 
-`add()` returns a `Ref(user, stream, source, version)` for a specific revision. An identical retry with the same source returns the current reference. To correct the report, pass the current reference to `update()`. For another run, use a new source even if the result repeats.
+Give each source a stable ID within its user's stream. `add()` returns a `Ref(user, stream, source, version)`. Retrying the same input returns the current reference. Pass that reference to `update()` to correct it. A new test run gets its own source.
 
 ## Inspect the evidence
 
-Run this with [timem-core 0.9.0](../start/quickstart.md). The transcript comes from the caller, so the example needs no audio file or model.
+Here the first test comes from a 20-second transcript and the retest from a text log. The [installed package](../start/quickstart.md) needs no audio file or model for this example.
 
 ```python
-from timem import Memory
+from timem import Memory, Stream
 
-with Memory() as m:
-    audio = m.add(
-        stream="audio", source="run-17",
-        at="2025-01-07T09:00:00Z", end="2025-01-07T09:00:20Z",
+with Memory(streams=[Stream("tests", "text")]) as m:
+    recording = m.add(
+        stream="audio", source="release-check.wav",
+        at="2026-05-07T09:00:00Z", end="2026-05-07T09:00:20Z",
         data={"chunks": [
-            {"start": 0, "end": 10, "text": "RX17 build check started."},
-            {"start": 10, "end": 20, "text": "RX17 build check passed."},
+            {"start": 0, "end": 10, "text": "Running the payment test."},
+            {"start": 10, "end": 20, "text": "The payment test failed."},
         ]},
     )
-    note = m.add("RX17 build check failed.", source="run-18",
-                 at="2025-01-08T09:00:00Z")
+    retest = m.add("The payment test now passes.", stream="tests",
+                   source="retest.log", at="2026-05-08T09:00:00Z")
 
-    history, = m.memories("RX17")
+    history, = m.memories("payment test")
     first, second = history.episodes
-    assert [s.part for s in first.segments] == [0, 1]
-    assert history.sources == (audio, note)
+    assert history.sources == (recording, retest)
     assert history.current == second
+    assert [s.part for s in first.segments] == [0, 1]
 
-    result = first.segments[1]
-    assert result.ref == audio
-    assert m.get(result.ref).data["chunks"][1]["text"] == result.text
+    failure, = m.search("failed")
+    assert failure.ref == recording and failure.part == 1
+    assert failure.locator == "$.chunks[1] @ 10s–20s"
+    assert m.get(failure.ref).data["chunks"][1]["text"] == failure.text
 ```
 
-The processor turns each timed entry into a searchable **segment**. Both segments point to the same revision. Their zero-based `part` numbers distinguish them. The second segment's `locator` is `$.chunks[1] @ 10s–20s`. A `Link` combines the revision and part number. The locator describes where to look inside the source. Here the part number matches the chunk index because this processor produced one segment per entry.
+The failure is in the second utterance. Its `part` is `1` because numbering starts at zero. A `Link` pairs that number with the source revision. The `locator` points to the second transcript entry, 10–20 seconds into the recording.
 
 ## How grouping works
 
-An **episode** groups related observations of one occurrence. By default, related observations within two hours usually stay together. A later run can open a new episode in the same **memory**. Here, the shared identifier and wording connect the runs across streams. These rules can miss a connection or group unrelated inputs.
+The shared phrase “payment test” connects the two sources. The overnight gap starts a second episode. By default, related observations within two hours usually stay together. Text matches can miss connections or join unrelated records.
 
-`Memory` is the database handle. Each `Story` from `memories()` represents one history. Its `current` points to the latest supported episode in the result, or `None` if there is none. Pending, uncertain and reference episodes cannot replace it.
+`Memory` is the database handle. Each `Story` from `memories()` represents one history. Its `current` is the latest supported episode, or `None` if none qualifies. Pending, uncertain and reference episodes cannot replace it.
 
 ## What to keep for a citation
 
-A segment has one direct `ref`. Its `basis` can also cite earlier segments read by the processor. Sharing an episode or matching the same words creates no citation.
+A segment's `ref` identifies its direct source. Its `basis` can cite earlier segments read by the processor. Grouping alone creates no citation.
 
-[Late arrivals and corrections](time.md) can split or merge episodes and change their IDs. Keep the source `Ref` for the exact revision. To [verify a particular excerpt](retrieval.md), also keep its `Link`, locators and the read cutoff. Reprocessing can change the segment numbering even when the source revision stays the same.
+[Late arrivals and corrections](time.md) can change episode IDs. Reprocessing can change segment numbers even if the direct source revision stays the same. To [verify an excerpt](retrieval.md), keep the `Link` (including its `Ref`), locators and snapshot time.

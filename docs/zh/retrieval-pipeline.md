@@ -2,7 +2,9 @@
 
 ## 五分钟实验 {#a-five-minute-experiment}
 
-团队已决定为 Atlas 使用 PostgreSQL，后来有人建议试试 MySQL。对同一个问题查两次，先取最新消息，再让决策优先。示例使用 Python 3.9 及以上版本和 SQLite，在内存中运行。
+用 `database` 查两次。第一次返回最新消息，第二次优先返回已确认的选择，即使之后还有新建议。
+
+阶段是给一条消息加的标签。本例用 `Stream.rules` 按前缀打标签，`Approved:` 标为 `decision`（已决定），`Suggested:` 标为 `open`（待讨论）。标签名称和含义由你定义。示例使用 Python 3.9 及以上版本和内存中的 SQLite。
 
 ```sh
 python -m pip install timem-core
@@ -11,28 +13,29 @@ python -m pip install timem-core
 ```python
 from timem import Memory, RetrievalPipeline, Stream
 
-project = Stream("project", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
+rules = (("Approved:", "decision"), ("Suggested:", "open"))
+chat = Stream("chat", "chat", rules=rules)
 decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
 
-with Memory(streams=[project]) as m:
-    choice = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+with Memory(streams=[chat]) as m:
+    choice = m.add(["Approved: use PostgreSQL for the database."],
                    at="2025-01-02T12:00:00Z")
-    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+    idea = m.add(["Suggested: try MySQL for the database."],
                  at="2025-01-03T12:00:00Z")
-    assert m.search("Atlas", limit=1)[0].ref == idea
-    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == choice
+    assert m.search("database", limit=1)[0].ref == idea
+    assert m.search("database", pipeline=decisions, limit=1)[0].ref == choice
 ```
 
-数据流在写入时为消息标注阶段。检索策略让这次查询优先返回决策，其他查询仍按默认顺序返回结果。
+第一次排在前面的是 MySQL 建议。加上 `prefer_stages=("decision",)` 后，已确认的 PostgreSQL 记录排在前面。这里的偏好只对传入 `pipeline=decisions` 的那次查询生效。它改变命中顺序，其他阶段仍可返回。
 
 ## 在仓库中比较不同设置 {#compare-settings-in-the-repository}
 
-[示例脚本](../../examples/coding_memory.py)还加入了一条更早的 SQLite 决策和一次历史查询。请在仓库根目录运行以下命令。
+[示例脚本](../../examples/coding_memory.py)用三条数据库选型消息对比四种设置，按中文前缀标注阶段。请在仓库根目录运行以下命令。
 
 ```sh
 python examples/coding_memory.py
-python examples/coding_memory.py --export > project.json
-python examples/coding_memory.py --config project.json
+python examples/coding_memory.py --export > ranking.json
+python examples/coding_memory.py --config ranking.json
 ```
 
 | 运行方式 | 首条命中 | 变化 |
@@ -42,7 +45,7 @@ python examples/coding_memory.py --config project.json
 | 调整排序 | 1 月 2 日 · PostgreSQL | 前缀“拍板：”标记决策。多条决策中，最近的排在最前。 |
 | 回看 1 月 1 日 | 1 月 1 日 · SQLite | 截至当天，后面的两条消息都还未知。 |
 
-编辑 `project.json`，将 `"prefer_stages": ["decision"]` 中的值改为 `["open"]`，再次运行最后一条命令。第三行现在会显示 MySQL。省略 `--config` 即可恢复原始示例。如需回查历史，请在导入时同时提供 `at` 和 `observed_at`。否则日志会将导入时刻视为首次获知该消息的时间。
+编辑 `ranking.json`，将 `"prefer_stages": ["decision"]` 中的值改为 `["open"]`，再次运行最后一条命令。第三行现在会显示 MySQL。省略 `--config` 即可恢复原始示例。如需回查历史，请在导入时同时提供 `at` 和 `observed_at`。否则日志会将导入时刻视为首次获知该消息的时间。
 
 ## 复用设置 {#reuse-the-same-settings}
 
@@ -53,17 +56,17 @@ import json
 from timem import Memory, RetrievalPipeline
 
 settings = {
-    "streams": [{"name": "project", "kind": "chat",
-                 "rules": [["Approved:", "decision"], ["Idea:", "open"]]}],
+    "streams": [{"name": "chat", "kind": "chat",
+                 "rules": [["Approved:", "decision"], ["Suggested:", "open"]]}],
     "pipeline": {"ranking": "recent", "prefer_stages": ["decision"]},
 }
 with Memory.from_config(settings) as m:
-    approved = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+    approved = m.add(["Approved: use PostgreSQL for the database."],
                      at="2025-01-02T12:00:00Z")
-    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+    idea = m.add(["Suggested: try MySQL for the database."],
                  at="2025-01-03T12:00:00Z")
-    assert m.recall("Atlas", limit=1).sources == (approved,)
-    assert m.search("Atlas", pipeline=RetrievalPipeline(), limit=1)[0].ref == idea
+    assert m.recall("database", limit=1).sources == (approved,)
+    assert m.search("database", pipeline=RetrievalPipeline(), limit=1)[0].ref == idea
     exported = json.dumps(m.to_config(), ensure_ascii=False)
 
 with Memory.from_config(exported) as fresh:
@@ -73,10 +76,10 @@ with Memory.from_config(exported) as fresh:
 
 两个顶层字段均可省略。[数据流](processors.md)接受 `name`、`kind`、按顺序排列的 `rules` 规则对，以及可选的字符串 `version`。检索策略的字段见下文。遇到未知选项或重复的 JSON 键时会报错。文件路径、用户身份和重建权限应由调用方代码管理。共享设置前请逐项检查，包括规则中的文本。导出自定义处理器或排序器等不支持的设置会报错。请将这些函数放在 Python 模块中分发，并提供可运行的示例。
 
-在仓库根目录用导出的 `project.json` 运行[固定的双语测试题集](benchmarks.md)。报告对比默认设置和自定义设置下的检索结果，两者使用相同的 28 道题、截止时间和 6 个来源的上限。加上 `--details` 后，会分别列出两种设置下缺失和多出的来源版本。测试数据是纯文本，聊天前缀规则不会生效。请用 Atlas 示例验证这些规则。
+在仓库根目录用导出的 `ranking.json` 运行[固定的双语测试题集](benchmarks.md)。报告对比默认设置和自定义设置下的检索结果，两者使用相同的 28 道题、截止时间和 6 个来源的上限。加上 `--details` 后，会分别列出两种设置下缺失和多出的来源版本。测试数据是纯文本，聊天前缀规则不会生效。用上面的聊天示例验证前缀规则。
 
 ```sh
-python benchmarks/untagged.py --compare project.json --details
+python benchmarks/untagged.py --compare ranking.json --details
 ```
 
 ## 查询选项 {#query-options}
@@ -99,10 +102,10 @@ from timem import Memory, Stream
 def approved(segment):
     return any(p.stage == "decision" for p in segment.points)
 
-with Memory(streams=[Stream("chat", "chat", rules=(("OK:", "decision"),))]) as m:
-    choice = m.add(["OK: Atlas uses PostgreSQL."], at="2025-01-02T12:00:00Z")
-    m.add("Atlas migration notes", at="2025-01-03T12:00:00Z")
-    hit, = m.search("Atlas", ranking="recent", reranker=approved, limit=1)
+with Memory(streams=[Stream("chat", "chat", rules=(("Approved:", "decision"),))]) as m:
+    choice = m.add(["Approved: use PostgreSQL for the database."], at="2025-01-02T12:00:00Z")
+    m.add("Database migration checklist", at="2025-01-03T12:00:00Z")
+    hit, = m.search("database", ranking="recent", reranker=approved, limit=1)
     assert hit.ref == choice
     assert m.get(hit.ref).data["messages"][0] == hit.points[0].text
 ```
@@ -119,14 +122,16 @@ with Memory(streams=[Stream("chat", "chat", rules=(("OK:", "decision"),))]) as m
 
 ### 内置配置与可信的应用回调 {#built-in-configuration-and-trusted-application-callbacks}
 
+两段文字都包含 `backup`。按时间排，最新的备份状态在前。回调先返回备份计划的 ID，再按 `candidate_rank` 排序，于是计划排在前面。
+
 ```python
 from timem import RetrievalPipeline
 from timem.evidence import EvidencePolicy
 from timem.passages import PassageIndex, Source
 
 docs = {
-    "plan": Source("2025-01-01T00:00:00Z", ("Orchard needs a windbreak.",)),
-    "next": Source("2025-01-02T00:00:00Z", ("Orchard planting starts in April.",)),
+    "schedule": Source("2025-01-01T00:00:00Z", ("Backup schedule: daily.",)),
+    "status": Source("2025-01-02T00:00:00Z", ("Backup status: complete.",)),
 }
 scope = dict.fromkeys(docs, "v1")
 index = PassageIndex()
@@ -134,17 +139,17 @@ index.sync(scope, docs.__getitem__)
 request = dict(allowed=scope, versions=dict.fromkeys(docs, 1), limit=1,
                policy=EvidencePolicy(max_chars=256))
 plan = RetrievalPipeline.from_json('{"recall":"text","ranking":"recent"}')
-assert index.recall("Orchard", pipeline=plan, **request)[0].item == "next"
+assert index.recall("backup", pipeline=plan, **request)[0].item == "status"
 
 def shortlist(term, visible):
     # A host index can propose IDs using only this request's revision map.
-    return [key for key in ("plan", "next") if key in visible]
+    return [key for key in ("schedule", "status") if key in visible]
 
 def order(term, rows):
     return [row.item for row in sorted(rows, key=lambda row: row.candidate_rank)]
 
 plan = RetrievalPipeline(candidates=shortlist, ranker=order)
-assert index.recall("Orchard", pipeline=plan, **request)[0].item == "plan"
+assert index.recall("backup", pipeline=plan, **request)[0].item == "schedule"
 index.close()
 ```
 

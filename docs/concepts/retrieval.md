@@ -4,15 +4,15 @@ description: Choose a TiMem read method, follow excerpts to the original revisio
 
 # Search, recall and memories {#search-recall-and-memories}
 
-All three methods read the same [snapshot](time.md) when given the same user and `as_of`. Choose the return type that fits your task.
+A text query can return matching segments, a set of excerpts for one question, or the histories those segments belong to. For the same user and `as_of`, all three methods select evidence from the same [snapshot](time.md).
 
 ## Choose a read {#choose-a-read}
 
 | Task | Call and return type | Default `limit` |
 | --- | --- | --- |
-| Find matching segments | `search("RX17")` → `list[Segment]` | 20 segments |
-| Gather evidence for one question across memories | `recall("RX17")` → `Story` | 50 segments before grouping |
-| Follow a subject across episodes | `memories("RX17")` → `list[Story]` | 20 histories |
+| Find matching segments | `search("backup")` → `list[Segment]` | 20 segments |
+| Gather evidence for one question across memories | `recall("backup")` → `Story` | 50 segments before grouping |
+| Follow a subject across episodes | `memories("backup")` → `list[Story]` | 20 histories |
 
 By default, **search** looks for a case-insensitive substring and returns the newest literal matches first. If a multi-term query misses, TiMem can rank direct word matches. Use `literal=True` to disable that fallback. Use `topic=` for an exact topic filter.
 
@@ -22,15 +22,15 @@ By default, **search** looks for a case-insensitive substring and returns the ne
 
 ## Rank results {#rank-results}
 
-Suppose a stream marks approved changes as `decision`. Import `RetrievalPipeline` from `timem` and set `policy = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))`. With `m.search("RX17", pipeline=policy, limit=1)`, a segment containing a decision outranks a newer suggestion. Among decisions, the latest source end time wins.
+Ranking controls which matches appear first. To review failures before other backup reports, pass `reranker=lambda hit: "failed" in hit.text` to `search("backup")`. The callback scores each candidate. `True` sorts ahead of `False`, and ties keep their original order. This example only checks for the literal substring `failed`.
 
-- `Memory(pipeline=policy)` sets the default for `search()` and `recall()`. A per-call `pipeline=` replaces that default. `ranking=` changes only the base ordering. `timeline()` and `memories()` keep their own order.
-- Reranking requests up to `min(1000, max(64, 3 * limit))` candidates before applying the page limit. A preference cannot promote an absent segment. It applies to the entire segment, so check the relevant point before citing it.
+- Use `Memory(pipeline=...)` to set a default ranking policy for `search()` and `recall()`. A per-call `pipeline=` replaces that default. `ranking=` changes only the base ordering. `timeline()` and `memories()` keep their own order.
+- Reranking requests up to `min(1000, max(64, 3 * limit))` candidates before applying the page limit. Only candidates in that set can move up. Scoring applies to the entire segment, so check the relevant point before citing it.
 - `recall()` gives higher-ranked evidence priority in the excerpt budget and displays the excerpts in time order. Changing the [ranking policy](../retrieval-pipeline.md#query-options) requires no rebuild.
 
 ## Check the excerpt against the original {#check-the-excerpt-against-the-original}
 
-The 50-character overview ends with `Retry…`. To find out which setting to change, follow the excerpt to the original revision. Keep the same user and `as_of` throughout.
+A character budget can cut off a recovery instruction. The example limits the overview to 40 characters, then opens the original backup report to read the full instruction. Keep the same user and `as_of` throughout.
 
 `Passage` → `Link(ref, part)` → `get(ref, as_of=cutoff)` → `Event`
 
@@ -39,22 +39,21 @@ from timem import Memory
 
 cutoff = "2025-01-07T12:00:00Z"
 with Memory() as m:
-    m.add("RX17 build check failed. Retry with cache disabled.",
-          source="run-17", at="2025-01-07T09:00:00Z", observed_at=cutoff)
+    m.add("Backup failed. Free disk space before retrying.",
+          at="2025-01-07T09:00:00Z", observed_at=cutoff)
 
-    hit, = m.search("RX17", literal=True, as_of=cutoff)
-    answer = m.recall("RX17", budget=50, as_of=cutoff)
-    history, = m.memories("RX17", as_of=cutoff)
+    hit, = m.search("backup", literal=True, as_of=cutoff)
+    answer = m.recall("backup", budget=40, as_of=cutoff)
+    history, = m.memories("backup", as_of=cutoff)
     assert answer.current is None
     assert history.current.segments == (hit,)
 
     excerpt, = answer.passages
     assert excerpt.link == hit.link
     assert excerpt.locators == ("$.text",)
-    assert answer.overview.endswith("Retry…")
-    assert excerpt.truncated and "disabled" not in excerpt.text
+    assert excerpt.truncated and "retrying" not in excerpt.text
     original = m.get(excerpt.link.ref, as_of=cutoff)
-    assert original.text.endswith("cache disabled.")
+    assert original.text.endswith("Free disk space before retrying.")
     assert m.locate(hit, as_of=cutoff)["locator"] == "$.text"
     assert m.trace(hit, as_of=cutoff) == [hit]
 ```

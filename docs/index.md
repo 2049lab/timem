@@ -1,59 +1,45 @@
 ---
-description: TiMem is a local Python memory library. It connects events across streams over time and lets you trace a decision back to its sources.
+description: TiMem is a framework for organizing multimodal personal context into memories over time. It runs locally with Python and SQLite.
 ---
 
 # TiMem overview
 
-## Parallel streams
+## Why TiMem? {#why-timem}
 
-**Follow a row to read a stream. Follow a curve to see a citation.** Chat, build logs and notes each arrive in their own `Stream`. When a request arrives in the `review` stream, an application-defined processor reads earlier segments from other streams and records a decision with citations.
+One person’s work can span many apps and devices. Chats store messages, documents change in versions, and audio and screen recordings capture continuous activity. These sources use different formats and time scales. They rarely share an identifier.
 
-A through F mark six events. The caption next to each letter describes the resulting segment. A review looks back ten minutes in `chat` and `ci`. On May 7 it cites the start message and the failed build. On May 8 it cites only the passing build. The nearby note falls outside its read policy. Select a date to inspect the evidence. [Run the four streams](concepts/streams.md)
+**Unrelated activities can happen at the same time. A single activity can span months.** A timeline alone makes it hard to tell which records belong together. Searching for similar passages can bring back an old state as if it were still current.
 
-## Memory model
+TiMem lets an application retrieve the latest state of a subject, follow the changes that led to it and check the evidence for each change.
 
-Switch the diagram to **Memory model** to see the same records organized by subject. A processor can produce several segments from one `Event`. In this run each event produces exactly one `Segment`.
+## Memory model {#memory-model}
 
-TiMem separates **one occurrence** from **one ongoing subject**. The start message, build result and review form an `Episode`. The next day’s rerun forms a second episode. Both belong to one RX17 history, returned as a `Story`. The documentation reminder stays separate.
+**Write by source, organize by episode and read by question.** Each stream accepts records independently. TiMem groups segments across streams into episodes and links successive episodes about the same subject into a history.
 
-Grouping alone creates no citation. Use `memories()` to follow the history and `trace()` to check which segments a result cites. [Memory model](concepts/memory.md) · [Design principles](concepts/design.md)
+---
 
-## Read a memory
+## Design choices {#design-principles}
 
-TiMem runs locally on SQLite with no model or API key. `Memory` opens a journal. `memories()` returns histories as `Story` objects. Each history exposes its episodes and its latest supported state.
+- **Keep original evidence.** An overview selects key changes. For details, follow a reference to a message, a document version or a time range in a recording.
+- **Separate event time from observation time.** A late record can fill a gap in an earlier episode. Applications can still query what was known before it arrived.
+- **Separate memory from retrieval.** Writes update histories. Queries select evidence for a particular question. Changing the ranking leaves those histories intact.
 
-```sh
-python -m pip install timem-core==0.9.0
-```
+[Design principles](concepts/design.md) covers the tradeoffs. [Memory model](concepts/memory.md) and [Streams and dependencies](concepts/streams.md) show how they translate to code.
 
-```python
-from timem import Memory
+## Use cases {#use-cases}
 
-with Memory() as m:
-    m.add("RX17 build failed.", at="2026-05-07T09:00:00Z")
-    m.add("RX17 build now passes.", at="2026-05-08T09:00:00Z")
-
-    history, = m.memories("RX17")
-    assert len(history.episodes) == 2
-    first = history.episodes[0].segments[0]
-    assert m.get(first.ref).text == "RX17 build failed."
-    print(history.current.summary)
-```
-
-```text
-RX17 build now passes.
-```
-
-The [Quickstart](start/quickstart.md) connects a recording to a log that shares no distinctive words with it. The link comes from a screenshot caption.
-
-## Core capabilities
-
-| Problem | How TiMem handles it |
+| Application | What TiMem provides |
 | --- | --- |
-| Evidence spans several sources | [Align transcripts, frames and sensor readings](sequences.md) by time and keep their original coordinates. |
-| A long history no longer fits in context | [Keep selected references in the overview](retention.md) and retrieve older details on demand. |
-| The query only mentions a new identifier | [Follow clues across records](features.md) to find the older evidence. |
-| Different questions require different priorities | [Rank decisions before suggestions](retrieval-pipeline.md) without changing the stored history. |
-| New evidence changes a previous conclusion | [Replay affected observations](concepts/time.md) and inspect the evidence available at an earlier cutoff. |
+| Personal assistants | Retrieve progress across sessions and distinguish the current state from earlier records. |
+| Personal timelines and work reviews | Connect related records across apps and preserve the time and source of each change. |
+| Multimodal retrieval | Use timecodes to match speech, frames and sensor readings from the same moment. |
 
-Grouping can miss or misconnect records. [Evaluation](evaluation/index.md) measures those errors separately from retrieval quality. For integration details, see the [Python API](reference/index.md).
+## Limitations {#limitations}
+
+TiMem processes the data you supply. Your application handles capture, sync, authorization and access control. The core library uses local SQLite with serialized writes. Review the [storage limits](start/choose.md#storage-and-concurrency) if multiple servers need to write concurrently.
+
+Automatic grouping can miss connections or combine unrelated records. Overlapping timestamps alone cannot establish causation. Supply transcripts and image descriptions or [configure recognizers](media.md) to produce them.
+
+## Quickstart {#quickstart}
+
+[Write your first memory in Python](start/quickstart.md) · [Features](features.md) · [Python API](reference/index.md)

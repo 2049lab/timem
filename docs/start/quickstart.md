@@ -1,12 +1,8 @@
 ---
-description: Connect a recording, a screenshot and a CI log in TiMem. Find a report with no matching keyword and trace the failure to the original transcript.
+description: Install TiMem, write two records and read them back as one memory. This runs locally without a model or API key.
 ---
 
 # Quickstart
-
-A recording says the checkout test failed. The next day’s CI log says the payment callback check passed. The two records share no distinctive words. What could connect them?
-
-Add a screenshot caption that mentions both the checkout test and the payment callback. Run this example in memory, with no model, API key or media files. The application supplies the transcript and caption.
 
 ## Install TiMem
 
@@ -18,73 +14,41 @@ python3 -m venv .venv
 python -m pip install timem-core==0.9.0
 ```
 
-## Run the example {#run}
+## Write and read a memory {#run}
 
-Save this as `checkout.py`. Start with a recording, an unrelated reminder and the next day’s log. Query once, then add the first day’s screenshot. No input has a topic label.
+Save this as `first_memory.py`. Each call to `add()` records what happened and when.
 
 ```python
 from timem import Memory
 
 with Memory() as m:
-    audio = m.add(
-        stream="audio", source="run.wav",
-        at="2026-05-07T09:00:00Z", end="2026-05-07T09:00:20Z",
-        data={"chunks": [
-            {"start": 0, "end": 10, "text": "Checkout smoke test started."},
-            {"start": 10, "end": 20, "text": "Checkout smoke test failed."},
-        ]},
-    )
-    m.add("Publish the SDK docs.", at="2026-05-07T09:03:00Z")
-    log = m.add(
-        "Payment callback check now passes (HTTP 200).",
-        stream="activity", source="ci.log", at="2026-05-08T09:00:00Z",
-    )
-    before, = m.memories("checkout")
-    print("Before:", [ref.source for ref in before.sources])
+    m.add("Login tests failed", at="2026-05-07T09:00:00Z")
+    m.add("Login tests passed", at="2026-05-08T09:00:00Z")
 
-    screen = m.add(
-        stream="image", source="ci.png", at="2026-05-07T09:05:00Z",
-        data={"caption": "Checkout smoke test failed. Payment callback returned HTTP 403."},
-    )
-    history, = m.memories("checkout")
-    print("After:", [ref.source for ref in history.sources])
-    print("Episodes:", [episode.phase for episode in history.episodes])
-
-    failed = history.episodes[0].segments[1]
-    print("Evidence:", failed.locator, failed.text)
-    assert history.sources == (audio, screen, log)
-    assert history.current.segments[0].ref == log
-    assert m.get(failed.ref).data["chunks"][failed.part]["text"] == failed.text
-    assert {s.ref for s in m.search("checkout")} == {audio, screen}
-    assert m.recall("checkout").sources == history.sources
+    history = m.memories("Login tests")[0]
+    print(history.overview)
+    print(history.current.summary)
+    assert len(history.episodes) == 2
 ```
 
 ```sh
-python checkout.py
+python first_memory.py
 ```
 
 ```text
-Before: ['run.wav']
-After: ['run.wav', 'ci.png', 'ci.log']
-Episodes: ['started', 'changed']
-Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.
+2026-05-07 09:00  Login tests failed
+2026-05-08 09:00  Login tests passed
+Login tests passed
 ```
 
-## Why did the log appear?
+The first two lines show the history of the login tests. TiMem groups both records under one subject, with a separate episode for each day. The last line shows the latest supported state. The earlier failure remains in the history.
 
-The caption supplies two clues. “Checkout smoke test” matches the recording and “Payment callback” matches the log. TiMem processes the evidence in event order. The failure on May 7 and the callback check on May 8 become two episodes of one history. The reminder to publish documentation stays separate despite arriving minutes later.
+## Keep data between runs
 
-| Call | What it returns here |
-| --- | --- |
-| `search("checkout")` | Three matching segments from the recording and screenshot. |
-| `memories("checkout")` | A two-day history that includes the log, even though the log never says checkout. |
-| `recall("checkout")` | Evidence selected for this question, drawn from the same three sources. |
-| `get(failed.ref)` | The original audio record. Its second transcript entry covers seconds 10–20. |
-
-The grouping rules marked the second episode as `changed`. The log confirms that the payment callback passed its check. Verifying the whole checkout flow still requires an end-to-end test.
+`Memory()` discards its in-memory database on close. Use `Memory("journal.db")` to save the records in a local SQLite file. Open the same file again to read the history without writing the records a second time.
 
 ## Next steps
 
-- [Memory model](../concepts/memory.md) connects segments, episodes and memories.
-- [Design principles](../concepts/design.md) explains why a shared history and a shared occurrence need separate decisions.
-- [Sync a data feed](../guides/production.md) moves the example into a persistent SQLite file.
+- [Features](../features.md) covers the types of data you can combine and the ways to retrieve them.
+- [Connect records across streams](../guides/cross-stream.md) links a transcript, a screenshot and a log.
+- [Memory model](../concepts/memory.md) explains how records become episodes and histories.

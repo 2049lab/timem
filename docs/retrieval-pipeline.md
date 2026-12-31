@@ -2,9 +2,9 @@
 
 ## A five-minute experiment
 
-The team approved PostgreSQL for Atlas, then someone suggested MySQL.
-Try the same query twice. First ask for the latest message, then give
-decisions priority. The example runs in memory with Python 3.9+ and SQLite.
+Search for `database` twice. The first query returns the latest message. The second puts a confirmed choice ahead of a newer suggestion.
+
+A stage is a label on a message. Here `Stream.rules` maps `Approved:` to `decision` (confirmed) and `Suggested:` to `open` (still under discussion). You define the labels and their meaning. This example uses Python 3.9+ and SQLite in memory.
 
 ```sh
 python -m pip install timem-core
@@ -13,30 +13,29 @@ python -m pip install timem-core
 ```python
 from timem import Memory, RetrievalPipeline, Stream
 
-project = Stream("project", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
+rules = (("Approved:", "decision"), ("Suggested:", "open"))
+chat = Stream("chat", "chat", rules=rules)
 decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
 
-with Memory(streams=[project]) as m:
-    choice = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+with Memory(streams=[chat]) as m:
+    choice = m.add(["Approved: use PostgreSQL for the database."],
                    at="2025-01-02T12:00:00Z")
-    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+    idea = m.add(["Suggested: try MySQL for the database."],
                  at="2025-01-03T12:00:00Z")
-    assert m.search("Atlas", limit=1)[0].ref == idea
-    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == choice
+    assert m.search("database", limit=1)[0].ref == idea
+    assert m.search("database", pipeline=decisions, limit=1)[0].ref == choice
 ```
 
-The stream labels messages on write. The pipeline puts the decision first
-for this query. Other queries keep their default order.
+The first result is the MySQL suggestion. With `prefer_stages=("decision",)`, the PostgreSQL decision comes first. This preference applies only to the call that passes `pipeline=decisions`. It changes the order of matches without filtering out other stages.
 
 ## Compare settings in the repository
 
-The [example script](../examples/coding_memory.py) adds an earlier SQLite
-decision and a historical query. Run these commands from the repository root.
+The [example script](../examples/coding_memory.py) compares four settings on three database choices. It uses Chinese prefixes. Run from the repository root.
 
 ```sh
 python examples/coding_memory.py
-python examples/coding_memory.py --export > project.json
-python examples/coding_memory.py --config project.json
+python examples/coding_memory.py --export > ranking.json
+python examples/coding_memory.py --config ranking.json
 ```
 
 | Run | First match | What changed |
@@ -46,7 +45,7 @@ python examples/coding_memory.py --config project.json
 | With ranking | Jan 2 · PostgreSQL | 拍板： marks decisions. Among them the latest wins. |
 | On Jan 1 | Jan 1 · SQLite | Neither later message was known at this cutoff. |
 
-Edit `project.json`. Change `"prefer_stages": ["decision"]` to `["open"]` and
+Edit `ranking.json`. Change `"prefer_stages": ["decision"]` to `["open"]` and
 repeat the last command. The third line now shows MySQL. Omit `--config` to
 return to the original example. For historical reads, supply both `at` and
 `observed_at` on import. Otherwise the journal first learns of a message at
@@ -62,17 +61,17 @@ import json
 from timem import Memory, RetrievalPipeline
 
 settings = {
-    "streams": [{"name": "project", "kind": "chat",
-                 "rules": [["Approved:", "decision"], ["Idea:", "open"]]}],
+    "streams": [{"name": "chat", "kind": "chat",
+                 "rules": [["Approved:", "decision"], ["Suggested:", "open"]]}],
     "pipeline": {"ranking": "recent", "prefer_stages": ["decision"]},
 }
 with Memory.from_config(settings) as m:
-    approved = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+    approved = m.add(["Approved: use PostgreSQL for the database."],
                      at="2025-01-02T12:00:00Z")
-    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+    idea = m.add(["Suggested: try MySQL for the database."],
                  at="2025-01-03T12:00:00Z")
-    assert m.recall("Atlas", limit=1).sources == (approved,)
-    assert m.search("Atlas", pipeline=RetrievalPipeline(), limit=1)[0].ref == idea
+    assert m.recall("database", limit=1).sources == (approved,)
+    assert m.search("database", pipeline=RetrievalPipeline(), limit=1)[0].ref == idea
     exported = json.dumps(m.to_config(), ensure_ascii=False)
 
 with Memory.from_config(exported) as fresh:
@@ -89,14 +88,13 @@ Exporting unsupported settings such as custom processors or rankers raises
 an error. Distribute those functions in a Python module with a working example.
 
 From the repository root, run the [frozen bilingual questions](benchmarks.md)
-with the exported `project.json`. The report compares the default and configured readers on
+with the exported `ranking.json`. The report compares the default and configured readers on
 the same 28 questions, cutoffs and six-source limit. With `--details`, each
 side lists the missing and extra source revisions. These fixtures use plain
-text, so chat prefix rules have no effect here. Use the Atlas example to
-check those rules.
+text, so chat prefix rules have no effect here. Check the prefix rules with the chat example above.
 
 ```sh
-python benchmarks/untagged.py --compare project.json --details
+python benchmarks/untagged.py --compare ranking.json --details
 ```
 
 ## Query options
@@ -126,10 +124,10 @@ from timem import Memory, Stream
 def approved(segment):
     return any(p.stage == "decision" for p in segment.points)
 
-with Memory(streams=[Stream("chat", "chat", rules=(("OK:", "decision"),))]) as m:
-    choice = m.add(["OK: Atlas uses PostgreSQL."], at="2025-01-02T12:00:00Z")
-    m.add("Atlas migration notes", at="2025-01-03T12:00:00Z")
-    hit, = m.search("Atlas", ranking="recent", reranker=approved, limit=1)
+with Memory(streams=[Stream("chat", "chat", rules=(("Approved:", "decision"),))]) as m:
+    choice = m.add(["Approved: use PostgreSQL for the database."], at="2025-01-02T12:00:00Z")
+    m.add("Database migration checklist", at="2025-01-03T12:00:00Z")
+    hit, = m.search("database", ranking="recent", reranker=approved, limit=1)
     assert hit.ref == choice
     assert m.get(hit.ref).data["messages"][0] == hit.points[0].text
 ```
@@ -164,14 +162,16 @@ permissions, relax filters or set the evidence budget.
 
 ### Built-in configuration and trusted application callbacks
 
+Both passages mention `backup`. Sorting by time puts the status first. The callback gives the schedule first place by returning its ID first and sorting on `candidate_rank`.
+
 ```python
 from timem import RetrievalPipeline
 from timem.evidence import EvidencePolicy
 from timem.passages import PassageIndex, Source
 
 docs = {
-    "plan": Source("2025-01-01T00:00:00Z", ("Orchard needs a windbreak.",)),
-    "next": Source("2025-01-02T00:00:00Z", ("Orchard planting starts in April.",)),
+    "schedule": Source("2025-01-01T00:00:00Z", ("Backup schedule: daily.",)),
+    "status": Source("2025-01-02T00:00:00Z", ("Backup status: complete.",)),
 }
 scope = dict.fromkeys(docs, "v1")
 index = PassageIndex()
@@ -179,17 +179,17 @@ index.sync(scope, docs.__getitem__)
 request = dict(allowed=scope, versions=dict.fromkeys(docs, 1), limit=1,
                policy=EvidencePolicy(max_chars=256))
 plan = RetrievalPipeline.from_json('{"recall":"text","ranking":"recent"}')
-assert index.recall("Orchard", pipeline=plan, **request)[0].item == "next"
+assert index.recall("backup", pipeline=plan, **request)[0].item == "status"
 
 def shortlist(term, visible):
     # A host index can propose IDs using only this request's revision map.
-    return [key for key in ("plan", "next") if key in visible]
+    return [key for key in ("schedule", "status") if key in visible]
 
 def order(term, rows):
     return [row.item for row in sorted(rows, key=lambda row: row.candidate_rank)]
 
 plan = RetrievalPipeline(candidates=shortlist, ranker=order)
-assert index.recall("Orchard", pipeline=plan, **request)[0].item == "plan"
+assert index.recall("backup", pipeline=plan, **request)[0].item == "schedule"
 index.close()
 ```
 

@@ -1,59 +1,45 @@
 ---
-description: TiMem 是本地运行的 Python 记忆库。它把多条流中的事件按时间串成记忆，让你能从一次判断追溯到原始记录。
+description: TiMem 是面向个人上下文的多模态时序记忆框架。它用 Python 和 SQLite 在本地运行。
 ---
 
 # TiMem 概览
 
-## 多条流，共享一条时间轴 {#parallel-streams}
+## 为什么需要 TiMem {#why-timem}
 
-**沿一行看输入，沿曲线看引用。** 每行是一条 `Stream`。聊天、构建日志和笔记各自写入。应用定义的 `review` 流每收到一次复核请求，就从其他流读取片段，生成一条带引用的判断。
+一个人做同一件事，常常要用到多个应用和设备。聊天按消息保存，文档按版本更新，录音和屏幕画面则是连续的。这些记录的格式和时间精度各不相同，往往也没有共同的标识符。
 
-图中 A 到 F 标记六个事件，旁边的文字是处理后得到的片段。`review` 只回看 `chat` 和 `ci` 的最近十分钟。5 月 7 日的复核引用了启动消息和失败日志，第二天只引用了通过日志。`notes` 中的提醒虽然时间相近，但复核没有读取它。点选日期可以核对两次判断各自的依据。[运行这四条流](concepts/streams.md)
+**同时发生的事未必相关，同一件事又可能持续几个月。** 把所有记录按时间排在一起，很难看清哪几条属于同一件事。只检索内容相似的片段，又容易把过去的状态当成现在的状态。
 
-## 从片段到记忆 {#memory-model}
+TiMem 把这些记录按事情的来龙去脉组织起来。应用既能查到最新进展，也能回看每次变化，核对它的依据。
 
-切换到图中的「记忆层次」，同一批记录会按另一种方式排列。每个事件（`Event`）经过处理后可以产生多个片段（`Segment`）。这次每个事件恰好产生一个片段。
+## 记忆模型 {#memory-model}
 
-TiMem 分别判断两件事。哪些片段记录了**同一次经历**？哪些经历又属于**同一件事**？第一天的启动消息、构建结果和复核属于一次经历（`Episode`）。第二天的复测是另一次经历。两次经历延续同一段 RX17 记忆（`Story`）。文档提醒单独归组。
+**按来源写入，按经历组织，按问题读取。** 每种来源可以写入自己的数据流。来自不同流的相关片段组成一次经历，同一件事的多次经历串成一段记忆。
 
-归到一起的片段不一定互相引用。用 `memories()` 看整段历史，用 `trace()` 核对某个结果实际引用的片段。[记忆模型](concepts/memory.md) · [设计原则](concepts/design.md)
+---
 
-## 读取一段记忆 {#read-a-memory}
+## 设计取舍 {#design-principles}
 
-TiMem 用 SQLite 存储数据，基础功能无需模型或密钥。用 `Memory` 打开日志，调用 `memories()` 取出记忆。每段记忆都是一个 `Story`，包含历次经历和最近一次有证据支持的状态。
+- **保留原始证据。** 概览只选取关键变化。需要细节时，可以回到具体消息、文档版本或录音时间段。
+- **区分发生时间和得知时间。** 迟到的记录可以补进之前的经历。应用也能查询补录之前已经知道的内容。
+- **把记忆和检索分开。** 写入时持续更新记忆。查询时根据问题挑选证据，调整排序不会改写历史。
 
-```sh
-python -m pip install timem-core==0.9.0
-```
+[设计原则](concepts/design.md)解释这些取舍。[记忆模型](concepts/memory.md)和[数据流与依赖](concepts/streams.md)展示它们在代码中的对应关系。
 
-```python
-from timem import Memory
+## 适用场景 {#use-cases}
 
-with Memory() as m:
-    m.add("RX17 build failed.", at="2026-05-07T09:00:00Z")
-    m.add("RX17 build now passes.", at="2026-05-08T09:00:00Z")
-
-    history, = m.memories("RX17")
-    assert len(history.episodes) == 2
-    first = history.episodes[0].segments[0]
-    assert m.get(first.ref).text == "RX17 build failed."
-    print(history.current.summary)
-```
-
-```text
-RX17 build now passes.
-```
-
-如果录音和次日的日志没有共同关键词，可以看[快速开始](start/quickstart.md)，了解一条截图说明怎样把它们联系起来。
-
-## 核心能力 {#core-capabilities}
-
-| 问题 | TiMem 的处理方式 |
+| 应用 | TiMem 能提供什么 |
 | --- | --- |
-| 证据分散在多个来源 | 按时间[对齐转写、画面与传感器读数](sequences.md)，保留原始位置。 |
-| 上下文放不下全部历史 | [概览保留关键引用](retention.md)，需要细节时再检索原始记录。 |
-| 只知道现在的编号 | [沿记录中的线索追溯](features.md)，找到旧编号对应的证据。 |
-| 不同问题需要不同的排序 | [让决策优先于建议](retrieval-pipeline.md)，不改变已存的记忆。 |
-| 新证据改变了早先的判断 | [回放受影响的观察](concepts/time.md)，也能查询当时已有的证据。 |
+| 个人助手 | 跨会话找回一件事的进展，区分当前状态和以往记录。 |
+| 个人时间线与工作回顾 | 把来自不同应用的相关记录放在一起，保留每次变化的时间和出处。 |
+| 多模态检索 | 根据时间码，把语音、画面和传感器读数对应到同一时刻。 |
 
-记忆归组可能漏连或误连。[评测](evaluation/index.md)分别衡量归组和检索的效果。接入应用时，可查阅 [Python API](reference/index.md)。
+## 局限 {#limitations}
+
+TiMem 处理应用提供的数据。采集、同步、用户授权和访问控制由应用负责。基础库使用本地 SQLite，写入串行执行。需要多台服务器并发写入时，请先评估[存储限制](start/choose.md#storage-and-concurrency)。
+
+自动归组可能漏掉关联，也可能把不同的事放到一起。时间重叠本身不能证明因果关系。语音转写和图像描述需要应用提供现成结果，或[接入识别器](media.md)。
+
+## 快速开始 {#quickstart}
+
+[用 Python 写入第一段记忆](start/quickstart.md) · [核心能力](features.md) · [Python API](reference/index.md)

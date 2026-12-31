@@ -4,15 +4,15 @@ description: 按任务选择搜索、召回或记忆查询，沿摘录核对原�
 
 # 搜索、召回与记忆 {#search-recall-and-memories}
 
-对同一用户指定相同的 `as_of`，三种查询读取的是同一份[历史快照](time.md)。按任务选择需要的返回类型。
+传入同一段查询文本，可以查找匹配的片段，为一个问题收集摘录，或查看这些片段所在的整段记忆。用户和 `as_of` 相同时，三种方法都从同一份[历史快照](time.md)中选取证据。
 
 ## 选哪种查询 {#choose-a-read}
 
 | 任务 | 调用与返回类型 | 默认 `limit` |
 | --- | --- | --- |
-| 查找命中的原文片段 | `search("RX17")` → `list[Segment]` | 20 个片段 |
-| 跨记忆收集回答一个问题所需的证据 | `recall("RX17")` → `Story` | 分组前选 50 个片段 |
-| 跟进同一件事的多次经历 | `memories("RX17")` → `list[Story]` | 20 段记忆 |
+| 查找命中的原文片段 | `search("backup")` → `list[Segment]` | 20 个片段 |
+| 跨记忆收集回答一个问题所需的证据 | `recall("backup")` → `Story` | 分组前选 50 个片段 |
+| 跟进同一件事的多次经历 | `memories("backup")` → `list[Story]` | 20 段记忆 |
 
 默认情况下，**搜索**先做不区分大小写的子串匹配，最近的命中排在前面。多个词连在一起搜不到时，TiMem 可能按各个词的直接命中情况排序。只要连续原文就传 `literal=True`。要精确限定主题，传 `topic=`。
 
@@ -22,15 +22,15 @@ description: 按任务选择搜索、召回或记忆查询，沿摘录核对原�
 
 ## 调整排序 {#rank-results}
 
-假设写入时已将获批的变更标为 `decision`。从 `timem` 导入 `RetrievalPipeline`，设置 `policy = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))`。调用 `m.search("RX17", pipeline=policy, limit=1)` 时，包含决策的片段会排在更新的建议之前。若有多条决策，优先返回来源结束时间最晚的那条。
+排序决定先显示哪些命中。要优先查看失败的备份，可以在 `search("backup")` 中传入 `reranker=lambda hit: "failed" in hit.text`。这个回调逐个给候选片段打分，`True` 排在 `False` 前面，分数相同时保留原顺序。这里仅检查原文是否包含 `failed` 这段文字。
 
-- `Memory(pipeline=policy)` 为 `search()` 和 `recall()` 设置默认策略。单次查询传入 `pipeline=` 会替换整套策略，传入 `ranking=` 只调整基础排序。`timeline()` 和 `memories()` 保留各自的顺序。
-- 重排前最多取 `min(1000, max(64, 3 * limit))` 个候选片段，排好后再按 `limit` 截取。未入选的片段无法靠调高优先级排到前面。阶段偏好作用于整个片段，引用前要核对具体发言。
+- 用 `Memory(pipeline=...)` 为 `search()` 和 `recall()` 设置默认排序策略。单次查询传入 `pipeline=` 会替换整套策略，传入 `ranking=` 只调整基础排序。`timeline()` 和 `memories()` 保留各自的顺序。
+- 重排前最多取 `min(1000, max(64, 3 * limit))` 个候选片段，排好后再按 `limit` 截取。未入选的片段无法靠调高优先级排到前面。评分作用于整个片段，引用前要核对具体内容。
 - `recall()` 优先为排名靠前的证据分配摘录字数，展示时按事件时间排列。调整[排序策略](../retrieval-pipeline.md#query-options)无需重建索引。
 
 ## 回到原文核对摘录 {#check-the-excerpt-against-the-original}
 
-概览限制为 50 个字符，文字在 `Retry…` 处截断。要知道重试时该改哪项设置，可以沿着摘录的引用回查原文。全程保持用户和 `as_of` 一致。
+字符上限可能截断故障处理说明。下面将概览限制在 40 个字符，再沿引用打开备份报告，查看完整的重试步骤。回查时保持用户和 `as_of` 一致。
 
 `Passage` → `Link(ref, part)` → `get(ref, as_of=cutoff)` → `Event`
 
@@ -39,22 +39,21 @@ from timem import Memory
 
 cutoff = "2025-01-07T12:00:00Z"
 with Memory() as m:
-    m.add("RX17 build check failed. Retry with cache disabled.",
-          source="run-17", at="2025-01-07T09:00:00Z", observed_at=cutoff)
+    m.add("Backup failed. Free disk space before retrying.",
+          at="2025-01-07T09:00:00Z", observed_at=cutoff)
 
-    hit, = m.search("RX17", literal=True, as_of=cutoff)
-    answer = m.recall("RX17", budget=50, as_of=cutoff)
-    history, = m.memories("RX17", as_of=cutoff)
+    hit, = m.search("backup", literal=True, as_of=cutoff)
+    answer = m.recall("backup", budget=40, as_of=cutoff)
+    history, = m.memories("backup", as_of=cutoff)
     assert answer.current is None
     assert history.current.segments == (hit,)
 
     excerpt, = answer.passages
     assert excerpt.link == hit.link
     assert excerpt.locators == ("$.text",)
-    assert answer.overview.endswith("Retry…")
-    assert excerpt.truncated and "disabled" not in excerpt.text
+    assert excerpt.truncated and "retrying" not in excerpt.text
     original = m.get(excerpt.link.ref, as_of=cutoff)
-    assert original.text.endswith("cache disabled.")
+    assert original.text.endswith("Free disk space before retrying.")
     assert m.locate(hit, as_of=cutoff)["locator"] == "$.text"
     assert m.trace(hit, as_of=cutoff) == [hit]
 ```

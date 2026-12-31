@@ -10,9 +10,9 @@ description: 判断 TiMem 是否适合你的应用，了解历史查询需要的
 
 | 需求 | 从哪里开始 |
 | --- | --- |
-| 核对作出决策时能查到哪些报告 | 为每个版本记录 `observed_at`，用 [`as_of` 查询](../concepts/time.md)。 |
+| 查询过去某一时刻已经收到的记录 | 为每个版本记录 `observed_at`，用 [`as_of` 查询](../concepts/time.md)。 |
 | 核对搜索结果对应的原文 | 保留命中结果的 `ref` 和查询截止时间，用 [`get` 读取指定版本](../reference/reading.md#get-versions-and-content)。 |
-| 优先展示已批准的决策，保留后续建议 | [用 `Stream` 标记消息，再用 `RetrievalPipeline` 排序](install.md#verify-the-installation)。 |
+| 为不同查询设置不同的排序规则 | [调整搜索和召回的排序](../concepts/retrieval.md#rank-results)。 |
 | 从日志、消息和转写中追踪同一事件的进展 | 用 [`memories`](../concepts/memory.md) 查看相关经历和最近一次有证据支持的状态。 |
 | 为问题查找可引用的摘录 | 用 [`recall`](../reader.md) 收集片段，展示答案前按引用核对原文。 |
 
@@ -36,4 +36,4 @@ description: 判断 TiMem 是否适合你的应用，了解历史查询需要的
 
 ## 接入前验证 {#check-the-fit}
 
-先用[快速上手](quickstart.md)中的模拟数据验证查询结果，再通过[应用的导入流程](../integrations.md)分别测试一次更正和一次撤回。除了检查搜索结果，还要核对获授权的用户实际能打开哪一版原文。
+先用[快速开始](quickstart.md)中的模拟数据验证查询结果，再通过[应用的导入流程](../integrations.md)分别测试一次更正和一次撤回。除了检查搜索结果，还要核对获授权的用户实际能打开哪一版原文。

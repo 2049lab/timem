@@ -29,7 +29,9 @@ Each merge doubles the block size. At most two unprotected blocks remain per kin
 
 ### What continues and what changes
 
-A typed observation uses the exact subject, name and unit as its key. For ordinary text, a processor link or explicit topic can identify a prior account. Otherwise, inspect up to four earlier postings for each of at most twelve cues, favoring identifiers. Shared titles, codes and overlapping terms suggest a match. Contradictory explicit titles or codes veto text and model matches. A multiword place name supplies a single cue. A new observation can also match complementary cues spread across different records in one memory. If several memories fit, TiMem skips this extra association. A named reply within five minutes can also reconnect two messages in the same stream. An optional [model](models.md) can connect dissimilar wording by quoting both observations. A valid quote establishes where the words came from. It cannot establish that the proposed relationship is true. The default considers only the first 1,024 characters and up to 32 distinct cues per segment. It can miss a connection or conflate two people. Measurements such as mean brightness can accompany a caption without making all similar photos one event.
+A typed observation uses the exact subject, name and unit as its key. For ordinary text, a processor link or explicit topic can identify a prior account. Otherwise, inspect up to four earlier postings for each of at most twelve cues, favoring identifiers. Shared titles, codes and overlapping terms suggest a match. Contradictory explicit titles or codes veto text and model matches. A multiword place name supplies a single cue.
+
+A new observation can also match complementary cues spread across different records in one memory. If several memories fit, TiMem skips this extra association. A named reply within five minutes can also reconnect two messages in the same stream. An optional [model](models.md) can connect dissimilar wording by quoting both observations. A valid quote establishes where the words came from. It cannot establish that the proposed relationship is true. The default considers only the first 1,024 characters and up to 32 distinct cues per segment. It can miss a connection or conflate two people. Measurements such as mean brightness can accompany a caption without making all similar photos one event.
 
 The first episode is `started`. Related inputs up to two hours apart usually stay together. A longer gap opens another episode in the memory unless a model explicitly identifies a continuous occurrence. A continuation in the same window can remain together. It is `continued` unless a changed reading or a textual cue such as “first” suggests `changed`. A different measured value can open an episode immediately. `uncertain` and `pending` episodes can be inspected, but do not replace the last supported episode in `Story.current`. The default text rules are heuristics. They do not resolve identities, calibrate confidence or infer causation.
 
@@ -39,13 +41,17 @@ A memory or episode ID derives from its first segment's user, stream, source and
 
 ## From a memory to a question
 
-Take three records, months apart. A report says that RX17 failed. An exchange connects RX17 and QX31. The latest application mentions QX31 and Kestrel. A query for Kestrel first matches the application. A second lookup using its distinctive identifier reopens the exchange. A third can find the report. If a correction breaks the connection, the next query loses that path. [Run this example](../examples/untagged.py).
+`recall()` can find supporting records even when they do not contain the search terms. It starts with direct matches and follows stored citations. When there are fewer than 12 matches, it also looks for shared identifiers or enough overlapping words to connect records. It can follow a second link from a newly found record, then stops. All records must pass the same time and access filters.
 
-The distinction between coarse retrieval and fine reading is related to [Hierarchical Chunk Attention Memory](https://arxiv.org/abs/2105.14039). The implementation here uses a sparse text index and deterministic sampling. It trains no neural network. A processor that consults an earlier finding can carry a small judgment forward while retaining links to the original inputs.
+An edit can remove the only link to an earlier record. The next query then loses that path. A query with `as_of` set before the edit can still follow it. A connection found through words never becomes a stored citation. [Run the two-step retrieval example](../examples/untagged.py).
+
+TiMem first selects candidate segments, then reads the relevant passages within them. This distinction also appears in [Hierarchical Chunk Attention Memory](https://arxiv.org/abs/2105.14039). TiMem uses a sparse text index and deterministic sampling, with no neural network training. A processor can carry a short conclusion forward and cite the earlier segments that support it.
 
 ## Two clocks
 
 `at` and `end` delimit an event. `observed_at` says when this version became known. The caller supplies these clocks, with observation defaulting to now, start to observation and end to start. Storage normalizes timestamps to UTC with microsecond precision. Choose one source per atomic input. Set its end to cover its final turn, frame or sample. The library cannot detect a future fact embedded in an earlier text.
+
+To review tests through noon, keep `end` at 12:00 and vary `as_of`. A late report can change the result. A test that took place after noon stays outside the requested window.
 
 | Event time | Observation | Journal entry | What a noon review can use |
 | --- | --- | --- | --- |

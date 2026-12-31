@@ -1,10 +1,21 @@
 ---
 import Content from '@astrojs/starlight/components/MarkdownContent.astro'
 import MemoryFigure from './MemoryFigure.astro'
+import OverviewFigure from './OverviewFigure.astro'
 
 const { id } = Astro.locals.starlightRoute.entry
 const path = id.replace(/^zh\/?/, '')
-const figure = ['', 'index', 'concepts/memory', 'concepts/streams'].includes(path)
+const overview = path === '' || path === 'index'
+const figure = ['concepts/memory', 'concepts/streams'].includes(path)
+// The overview's thematic break marks the diagram position in both Markdown files.
+const sections = overview ? (await Astro.slots.render('default')).split(/<hr\s*\/?>/) : []
+if (overview && sections.length !== 2) throw new Error('Expected one diagram break in ' + id)
 ---
 {figure && <MemoryFigure layers={path === 'concepts/memory'} />}
-<Content><slot /></Content>
+{overview ? (
+  <>
+    <Content><Fragment set:html={sections[0]} /></Content>
+    <OverviewFigure />
+    <Content><Fragment set:html={sections[1]} /></Content>
+  </>
+) : <Content><slot /></Content>}

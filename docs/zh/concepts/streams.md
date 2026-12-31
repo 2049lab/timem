@@ -1,14 +1,21 @@
 ---
-description: 用 TiMem 的数据流处理器复核两次构建，限定读取范围，并追溯每次复核实际引用的证据。
+description: 一条数据流可以读取其他流中较早的记录，生成自己的结果。应用可以限制它能读取哪些来源、回看多久，并记录结果引用了什么。
 ---
 
 # 数据流与依赖 {#streams-and-dependencies}
 
-RX17 的两次构建属于同一段[记忆](memory.md)。第一次复核引用了构建失败的日志和一条聊天消息。第二天的复核只引用当天的 CI 结果。**归组**把两次构建串在一起，**引用**则说明每次复核用了哪些证据。
+每条数据流（`Stream`）负责处理一类输入。写入事件时，TiMem 调用这条流的[处理器](../processors.md)。处理器可以直接提取原文，也可以结合之前的记录生成新的片段。
 
-## 运行两次构建的示例 {#run}
+## 限定能读取的记录 {#review-context}
 
-安装 [timem-core 0.9.0](../start/install.md)，将代码保存为 `rx17.py`，在可写目录下运行 `python rx17.py`。示例时间均为 UTC。脚本使用内存日志，并将私有 HTML 快照写入 `rx17.html`。
+图中的聊天、测试和笔记各自写入。发布流收到检查请求时，需要查看此前的测试结果。应用给它设置了两个条件。
+
+- `read=("chat", "tests")` 允许读取聊天和测试结果。笔记不在读取范围内。
+- `lookback=timedelta(minutes=10)` 只回看十分钟。09:05 发起检查时，其他记录必须已经在 09:05 之前结束。
+
+## 运行四条数据流 {#run}
+
+[安装 TiMem](../start/install.md)，将代码保存为 `release.py`，在可写目录下运行 `python release.py`。脚本使用内存数据库，时间均为 UTC。
 
 ```python
 from datetime import timedelta
@@ -16,70 +23,63 @@ from pathlib import Path
 
 from timem import Finding, Memory, Stream
 
-inputs = ("chat", "ci")
+inputs = ("chat", "tests")
 
 
-def review(event, ctx):
-    recent = [h for h in ctx.history(inputs) if h.text.startswith(event.text + " ")]
-    ci = next((h for h in recent if h.link.ref.stream == "ci"), None)
-    success = ci and ci.text == f"{event.text} build now passes"
-    verdict = "Ready" if success else "Hold"
-    return Finding(f"{event.text} {verdict}", citations=tuple(h.link for h in recent))
+def check_release(event, ctx):
+    recent = [s for s in ctx.history(inputs) if s.text.startswith(event.text)]
+    latest = next((s for s in recent if s.link.ref.stream == "tests"), None)
+    ready = latest and latest.text.endswith("passed")
+    status = "ready" if ready else "on hold"
+    return Finding(f"{event.text} {status}", citations=tuple(s.link for s in recent))
 
 
-gate = Stream("review", processor=review, read=inputs, lookback=timedelta(minutes=10))
-with Memory(streams=[Stream("ci"), gate]) as m:
+release = Stream("release", processor=check_release, read=inputs, lookback=timedelta(minutes=10))
+with Memory(streams=[Stream("tests"), release]) as m:
     def add(when, stream, text):
-        at = f"2026-05-{when}:00Z"
-        return m.add(text, stream=stream, source=at, at=at, observed_at=at)
+        return m.add(text, stream=stream, at=f"2026-05-{when}:00Z")
 
-    chat = add("07T09:00", "chat", ["RX17 build started"])
-    add("07T09:02", "notes", "Publish the SDK docs")
-    failed = add("07T09:04", "ci", "RX17 build failed")
-    hold = add("07T09:05", "review", "RX17")
-    passed = add("08T09:04", "ci", "RX17 build now passes")
-    ready = add("08T09:05", "review", "RX17")
+    add("07T09:00", "chat", ["App release started"])
+    add("07T09:02", "notes", "Update the documentation")
+    add("07T09:04", "tests", "App release tests failed")
+    add("07T09:05", "release", "App release")
+    add("08T09:04", "tests", "App release tests passed")
+    add("08T09:05", "release", "App release")
 
-    history, = m.memories("RX17")
-    assert [e.phase for e in history.episodes] == ["started", "changed"]
-    assert history.sources == (chat, failed, hold, passed, ready)
-    assert m.get(hold).text == "RX17"
+    history, = m.memories("App release")
+    assert len(history.episodes) == 2
     assert len(m.memories()) == 2 and len(m.timeline()) == 3
-    assert m.recall("RX17", start="2026-05-08T00:00:00Z").sources == (passed, ready)
-
-    for episode, expected in zip(history.episodes, [(hold, failed, chat), (ready, passed)]):
+    for episode in history.episodes:
         result = episode.segments[-1]
-        trace = m.trace(result)
-        assert tuple(s.ref for s in trace) == expected
-        cited = ", ".join(s.ref.stream for s in trace[1:])
-        print(result.at.date(), episode.phase, result.text, "<-", cited)
+        evidence = m.trace(result)[1:]
+        print(result.at.date(), result.text, [s.ref.stream for s in evidence])
 
-    Path("rx17.html").write_text(m.visualize(), encoding="utf-8")
+    Path("timeline.html").write_text(m.visualize(), encoding="utf-8")
 ```
 
 ```text
-2026-05-07 started RX17 Hold <- ci, chat
-2026-05-08 changed RX17 Ready <- ci
+2026-05-07 App release on hold ['tests', 'chat']
+2026-05-08 App release ready ['tests']
 ```
 
-## 复核能读取哪些记录 {#review-context}
+`ctx.history()` 按从新到旧的顺序返回记录。这里的发布规则由应用定义。只有最近一次相关测试明确通过时，发布状态才是「可以发布」。
 
-每次调用 `add`，都会向指定数据流写入一个**事件**。内置的 `chat` 和 `notes` 流分别处理聊天消息和纯文本。`Stream("ci")` 为构建日志单独定义了一条文本流。写入 `review` 的事件只提供构建标识。TiMem 处理该事件时，由[自定义处理器](../processors.md)给出复核结果。
+处理器把实际引用的片段写入 `Finding.citations`。[`trace()`](../reference/types.md#trace-and-locate) 返回的第一项是结果本身，所以示例从第二项开始打印引用的来源。
 
-每次调用处理器时，TiMem 都会提供本次调用专用的**上下文**。`read` 允许处理器跨流读取 `chat` 和 `ci`，`lookback` 将回看范围限定在 10 分钟内。09:05 调用 `ctx.history(inputs)`，会按从新到旧的顺序返回 08:55 起符合条件的记录。记录的结束时间必须严格早于 09:05。09:02 的文档提醒虽然在时间窗口内，但 `notes` 流不在允许读取的范围内。
+## 读取范围、引用和归组 {#grouping}
 
-处理器筛选出指定构建的记录，检查最新一条匹配的 CI 日志，返回一个 `Finding`。只有日志明确表示构建通过时，结果才是 `Ready`。处理器通过链接引用匹配的记录。[`trace`](../reference/types.md#trace-and-locate) 的第一项是复核结果本身，所以打印引用列表时跳过了第一项。
+| 关系 | 回答的问题 | 图中的结果 |
+| --- | --- | --- |
+| 读取范围 | 哪些记录的变化可能影响结果 | 每次检查前十分钟内的聊天和测试结果 |
+| 引用 | 这次检查实际用了什么 | 第一次用了聊天和测试结果，第二次只用了测试结果 |
+| 归组 | 哪些记录说的是同一件事 | 两次检查属于同一段发布历史，文档更新单独归组 |
 
-**依赖关系**来自处理器执行的查询。即使某次查询没有命中，TiMem 也会记住查询范围。该范围内的 CI 记录迟到或被更正时，TiMem 可以重新运行复核。写入的事件仍是 `RX17`，变化的是处理器生成的片段。`citations` 只决定展示哪些已读片段作为证据。
+TiMem 会记住处理器查询过的时间范围。即使查询结果为空，后来补录的测试结果也可能触发重新检查。重新检查时，原始请求不变，处理器生成的片段可以改变。
 
-## 两次构建为什么能归在一起 {#grouping}
-
-TiMem 根据共同的 RX17 标识和事件时间自动归组，无需指定 `topic`。两次构建相隔一天，因此分成两次[经历](memory.md#how-grouping-works)。第二条 CI 日志中的 `now` 提示状态发生了变化。构建是否通过由复核规则判断，单看 `changed` 阶段无法得出结论。
-
-日志里共有两段记忆、三次经历。文档提醒单独形成一段记忆。`memories("RX17")` 会返回两次构建。若只想查看第二天的记录，调用 `recall` 时传入 [`start`](time.md#filter-the-visible-intervals)。复核的 10 分钟回看范围只对该处理器生效。
+十分钟的限制只影响单次检查。[记忆归组](memory.md#how-grouping-works)仍然可以把两天的记录联系起来。
 
 ## 查看时间线 {#timeline}
 
-在本地打开 `rx17.html`。[`m.visualize()`](../reference/reading.md#visualize) 返回 HTML 字符串，`Path.write_text` 将其写入文件。四条数据流各占一条泳道。选中 **RX17 Ready**，可以看到“引用证据”下只有一条 CI 日志。前一天的记录另列在“同一主线”下。
+在本地打开 `timeline.html`。选中第二天的检查结果，可以看到它只引用了当天的测试记录。第一天的记录显示在同一段历史中。
 
-快照中包含可直接阅读的文本。后续更正或删除日志记录，都不会改变已经导出的文件。
+[`visualize()`](../reference/reading.md#visualize) 导出的 HTML 包含可直接阅读的文本。后续修改数据库时，已导出的文件不会更新。

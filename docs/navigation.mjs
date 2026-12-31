@@ -1,20 +1,21 @@
 // Both locales share every group, URL and position.
 const start = ['Get started', '开始使用', [
   ['', 'Overview', '概览'],
-  ['features', 'Features', '核心能力'],
-  ['concepts/design', 'Design principles', '设计原则'],
   ['start/quickstart', 'Quickstart', '快速开始'],
   ['start/install', 'Installation', '安装与版本'],
+  ['features', 'Features', '核心能力'],
   ['start/choose', 'When to use TiMem', '适用场景']
 ]]
 const concepts = ['Concepts', '核心概念', [
   ['concepts/streams', 'Streams and dependencies', '数据流与依赖'],
   ['concepts/memory', 'Memory model', '记忆模型'],
+  ['concepts/design', 'Design principles', '设计原则'],
   ['concepts/retrieval', 'Retrieval', '检索与溯源'],
   ['concepts/time', 'Time and revisions', '时间与修订']
 ]]
 const guides = ['Guides', '开发指南', [
   ['guides/', 'All guides', '按任务查找'],
+  ['guides/cross-stream', 'Connect records across streams', '关联不同来源的记录'],
   ['guides/production', 'Sync a data feed', '同步数据流'],
   ['integrations', 'Application integration', '应用接入'],
   ['media', 'Media and recognizers', '媒体与识别器'],

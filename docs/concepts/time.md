@@ -4,18 +4,20 @@ description: Use event windows and historical snapshots to distinguish a late ar
 
 # Event time and observation time {#event-time-and-observation-time}
 
-RX17 ran at 09:00 UTC. Use `start` and `end` to find checks that ran during a time window. Use `as_of` to see which report was available at a particular time.
+**Event time** records when something happened. **Observation time** records when a particular version of the report became available. A correction can change the report without changing the event time.
 
-## Compare snapshots of RX17 {#replay}
+For a historical query, `as_of` selects the version visible at the cutoff. Then `start` and `end` filter the visible evidence by event time.
 
-The check keeps the same event time across all revisions. The table shows how the result changes with the snapshot cutoff.
+## Compare historical snapshots {#replay}
 
-| `as_of` (UTC) | What the journal knows | `search("RX17")` |
+A backup finished at 09:00 UTC. The event time stays at 09:00 across all versions. Each row shows the result of searching for `"backup"` at a different cutoff.
+
+| `as_of` (UTC) | Report status | Search result |
 | --- | --- | --- |
-| 10:00 | The report has yet to arrive. | `[]` |
-| 11:00 | The first report arrives. | v1 · `RX17 passed` |
-| 12:00 | A correction changes the result. | v2 · `RX17 failed` |
-| 13:00 | A deletion hides the report. | `[]` |
+| 10:00 | Not yet received | `[]` |
+| 11:00 | First report | v1 · `Backup succeeded` |
+| 12:00 | Corrected report | v2 · `Backup failed` |
+| 13:00 | Logically deleted | `[]` |
 
 ## Record both clocks {#record-both-clocks}
 
@@ -40,21 +42,20 @@ def hour(h):
     return f"2025-01-07T{h:02d}:00:00Z"
 
 with Memory() as m:
-    v1 = m.add("RX17 passed", source="run-17",
-               at=hour(9), observed_at=hour(11))
-    v2 = m.update(v1, text="RX17 failed", observed_at=hour(12))
+    v1 = m.add("Backup succeeded", at=hour(9), observed_at=hour(11))
+    v2 = m.update(v1, text="Backup failed", observed_at=hour(12))
     v3 = m.delete(v2, observed_at=hour(13))
 
-    assert not m.search("RX17", as_of=hour(10))
-    assert m.search("RX17", as_of=hour(11))[0].ref == v1
-    assert m.search("RX17", as_of=hour(12), end=hour(9))[0].ref == v2
-    assert not m.search("RX17", as_of=hour(13))
+    assert not m.search("backup", as_of=hour(10))
+    assert m.search("backup", as_of=hour(11))[0].ref == v1
+    assert m.search("backup", as_of=hour(12), end=hour(9))[0].ref == v2
+    assert not m.search("backup", as_of=hour(13))
 
-    assert m.get(v1, as_of=hour(13)).text == "RX17 passed"
+    assert m.get(v1, as_of=hour(13)).text == "Backup succeeded"
     assert [e.ref for e in m.versions(v1, as_of=hour(13))] == [v1, v2, v3]
 ```
 
-The noon read includes the corrected result because the event still ends at 09:00. At 13:00 the deletion hides the source from ordinary reads. `delete()` appends a tombstone and retains the earlier data, including any stored bytes. For audits, `get()` opens an exact revision and `versions()` lists revisions that meet both time cutoffs.
+At noon, `end=hour(9)` still includes the corrected report. That filter applies to the backup time. At 13:00 the deletion hides the source from ordinary reads. `delete()` appends a tombstone and retains the earlier data, including any stored bytes. For audits, `get()` opens an exact revision and `versions()` lists revisions that meet both time cutoffs.
 
 ## How a snapshot is selected {#how-a-snapshot-is-selected}
 

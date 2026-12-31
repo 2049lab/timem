@@ -2,6 +2,17 @@
 :root[data-theme='light'] .site-title img {filter:brightness(0)}
 .sl-markdown-content :is(h2,h3,h4,p,li) {overflow-wrap:anywhere}
 .sl-markdown-content :is(p,li):lang(zh-CN) {line-height:1.85}
+/* Black fixes pagination to one 2rem row in unlayered component CSS. */
+.pagination-links a {
+  max-width:49%;min-height:2rem;height:auto !important;
+  white-space:normal !important;overflow-wrap:anywhere;text-wrap:balance;
+}
+@media(max-width:480px) {
+  footer .pagination-links {flex-direction:column !important;gap:.5rem;}
+  footer .pagination-links a {max-width:100%;width:100%;padding-block:10px;}
+  footer .pagination-links .prev {justify-content:flex-start;}
+  footer .pagination-links .next {justify-content:flex-end;}
+}
 @media(min-width:1440px) {
   [data-has-sidebar][data-has-toc] .main-pane { max-width: min(46.5vw,47rem); }
 }
@@ -23,7 +34,6 @@
   .header :is(.right-group,.title-wrapper) {flex-shrink:0;}
   .header .header {padding-inline-end:0;}
   .header.header {padding-inline:14px;}
-  .pagination-links a {max-width:49%;overflow-wrap:anywhere;}
 }
 @media(max-width:365px) {
   .header .site-title img {display:none;}

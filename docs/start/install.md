@@ -1,5 +1,5 @@
 ---
-description: Install timem-core 0.9.0 in a fresh Python environment, check SQLite JSON support and verify that search can prioritize decisions.
+description: Install timem-core 0.9.0, check Python and SQLite support and open an existing database.
 ---
 
 # Installation
@@ -28,30 +28,21 @@ python -m pip install timem-core==0.9.0
 
 ## Verify the installation
 
-Save this as `check_timem.py`. It checks SQLite’s JSON support and compares two rankings on the same gateway configuration messages. Run it with `-I` to keep local files and `PYTHONPATH` from masking the installed package.
+Save this as `check_timem.py`. Run it with `-I` to test the installed package without importing from your working directory.
 
 ```python
 import sqlite3
 from contextlib import closing
 from importlib.metadata import version
 
-from timem import Memory, RetrievalPipeline, Stream
+from timem import Memory
 
 with closing(sqlite3.connect(":memory:")) as db:
     assert db.execute("SELECT value FROM json_each('[42]')").fetchone() == (42,)
 
-ops = Stream("ops", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
-decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
-
-with Memory(streams=[ops]) as m:
-    approved = m.add(
-        ["Approved: Gateway timeout 45 s"], stream="ops", at="2026-05-07T12:00:00Z"
-    )
-    idea = m.add(
-        ["Idea: Gateway timeout 60 s"], stream="ops", at="2026-05-07T13:00:00Z"
-    )
-    assert m.search("Gateway", limit=1)[0].ref == idea
-    assert m.search("Gateway", pipeline=decisions, limit=1)[0].ref == approved
+with Memory() as m:
+    ref = m.add("Installation check")
+    assert m.get(ref).text == "Installation check"
 
 print(version("timem-core"), "ready")
 ```
@@ -63,8 +54,6 @@ python -I check_timem.py
 ```text
 0.9.0 ready
 ```
-
-The first search returns the newer proposal for a 60-second timeout. The `Stream` rules label messages by prefix. With `pipeline=decisions`, the second search prioritizes decisions before applying `limit=1`, so it returns the approved 45-second timeout.
 
 If SQLite reports `no such table: json_each`, use a Python build linked to SQLite with JSON support, then recreate the environment. The check uses the SQLite library loaded by Python, which can differ from the `sqlite3` command on your path.
 

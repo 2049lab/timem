@@ -22,15 +22,19 @@
 
 # TiMem · Multimodal Temporal Memory
 
-**TiMem connects observations across time and across sources.** It groups related segments into episodes and links episodes into an evolving memory. Read the history as a whole or follow a passage back to the exact message, frame or seconds of audio.
+**TiMem is a local Python framework for multimodal, temporal memory.** It connects personal context across applications and devices. An application can read the latest state of a subject, follow its history and trace a result to the original message, document version or time range in a recording.
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
-[Explore the memory model](https://2049lab.github.io/timem/) · [Features](https://2049lab.github.io/timem/features/) · [Design principles](https://2049lab.github.io/timem/concepts/design/)
+## Why TiMem?
 
-## Try it
+A person’s work can span chats, documents, audio and screen recordings. These sources use different formats and time scales. They rarely share an identifier. A timestamp alone can group unrelated activity, and a search for similar passages can retrieve a state that has since changed.
 
-A test recording mentions checkout. The next day’s CI log only mentions a payment callback. A screenshot caption connects the two. The application supplies the transcript and caption in this example.
+TiMem keeps each source in its own stream. It groups related segments across streams into **episodes**, then connects episodes over time into a **memory**. A late record can change the history. A query with `as_of` can still show what was known before it arrived.
+
+[Overview and limits](https://2049lab.github.io/timem/) · [Quickstart](https://2049lab.github.io/timem/start/quickstart/) · [Features](https://2049lab.github.io/timem/features/) · [Memory model](https://2049lab.github.io/timem/concepts/memory/)
+
+## Quickstart
 
 ```sh
 python -m pip install timem-core
@@ -40,42 +44,22 @@ python -m pip install timem-core
 from timem import Memory
 
 with Memory() as m:
-    audio = m.add(
-        stream="audio", source="run.wav",
-        at="2026-05-07T09:00:00Z", end="2026-05-07T09:00:20Z",
-        data={"chunks": [
-            {"start": 0, "end": 10, "text": "Checkout smoke test started."},
-            {"start": 10, "end": 20, "text": "Checkout smoke test failed."},
-        ]},
-    )
-    log = m.add(
-        "Payment callback check now passes (HTTP 200).",
-        stream="activity", source="ci.log", at="2026-05-08T09:00:00Z",
-    )
-    before, = m.memories("checkout")
-    print("Before:", [ref.source for ref in before.sources])
+    m.add("Login tests failed", at="2026-05-07T09:00:00Z")
+    m.add("Login tests passed", at="2026-05-08T09:00:00Z")
 
-    screen = m.add(
-        stream="image", source="ci.png", at="2026-05-07T09:05:00Z",
-        data={"caption": "Checkout smoke test failed. Payment callback returned HTTP 403."},
-    )
-    history, = m.memories("checkout")
-    print("After:", [ref.source for ref in history.sources])
-    print("Episodes:", [episode.phase for episode in history.episodes])
-
-    failed = history.episodes[0].segments[1]
-    print("Evidence:", failed.locator, failed.text)
-    assert history.sources == (audio, screen, log)
+    history = m.memories("Login tests")[0]
+    print(history.overview)
+    print(history.current.summary)
+    assert len(history.episodes) == 2
 ```
 
 ```text
-Before: ['run.wav']
-After: ['run.wav', 'ci.png', 'ci.log']
-Episodes: ['started', 'changed']
-Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.
+2026-05-07 09:00  Login tests failed
+2026-05-08 09:00  Login tests passed
+Login tests passed
 ```
 
-The screenshot links the failure to the callback check. The check passed on May 8. An end-to-end test would still be needed to confirm the whole checkout flow recovered. [Run the Quickstart](https://2049lab.github.io/timem/start/quickstart/) to compare a text search with the full history.
+The first two lines show the test history. The last line shows the latest supported result. To combine a transcript, a screenshot and a log, see [Connect records across streams](https://2049lab.github.io/timem/guides/cross-stream/).
 
 TiMem 0.9.0 opens 0.8.0 journals directly. For incompatible older formats, [replay the sources in a fresh database](https://2049lab.github.io/timem/releasing/#replay-an-older-journal).
 
@@ -85,27 +69,9 @@ TiMem also includes an [offline reader for possible goals](https://2049lab.githu
 
 [Evidence discovery](https://2049lab.github.io/timem/discovery/) ranks recurring terms, changes and one-off intentions before a reader sees any text. It works offline and returns references within a character budget.
 
-## What did the team decide?
+## Customize retrieval
 
-The team chose PostgreSQL on Tuesday. Someone suggested MySQL on Wednesday.
-Keep both messages. Use the latest one for a catch-up and prefer a decision
-when answering a question about the database.
-
-```python
-from timem import Memory, RetrievalPipeline, Stream
-
-chat = Stream("project", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
-decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
-
-with Memory(streams=[chat]) as m:
-    chosen = m.add(["Approved: Atlas uses PostgreSQL."], stream="project", at="2025-01-07T12:00:00Z")
-    idea = m.add(["Idea: Try MySQL for Atlas."], stream="project", at="2025-01-08T12:00:00Z")
-    assert m.search("Atlas", limit=1)[0].ref == idea
-    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == chosen
-```
-
-For a configurable version, run [coding_memory.py](https://github.com/2049lab/timem/blob/main/examples/coding_memory.py) with the installed package.
-[Change the rules, replay an earlier date and export JSON](https://2049lab.github.io/timem/retrieval-pipeline/).
+Each query can rank results by time, relevance or a rule you supply. [Configure a retrieval pipeline](https://2049lab.github.io/timem/retrieval-pipeline/) or [run the database choice example](https://github.com/2049lab/timem/blob/main/examples/coding_memory.py) to compare the latest suggestion with the last approved choice and export the ranking settings.
 
 ## Ask a question and check the evidence
 
@@ -147,13 +113,13 @@ def record(model_dir, jpeg):
 | A stream interprets it | One or more **segments** with locators and optional links to earlier evidence. |
 | The event takes shape | Related observations close in time share an **episode**. Later episodes can continue the same **memory**. The number of evidence links in its overview grows logarithmically with the history. Every original stays searchable. |
 | New evidence arrives | A new observation can mark a change. A correction revises the old observation. A tentative reading stays visible while `memory.current` points to the last supported episode. |
-| Someone asks | `m.memories("Cedar Park")` opens the stored histories. `m.recall(question)` picks passages across them for one question. Both accept `as_of=`. |
+| Someone asks | `m.memories("Login tests")` opens the stored histories. `m.recall(question)` picks passages across them for one question. Both accept `as_of=`. |
 
 **What runs locally?** PCM WAV levels and quiet intervals, image grids, frame differences and motion windows. Install `timem-core[image]` for common image formats or FFmpeg for video sampling. Reuse supplied transcripts, captions, speaker labels and timestamps. Register a [recognizer](https://2049lab.github.io/timem/media/) for ASR, OCR or semantic interpretation. An unmet request stays pending. URIs are never fetched.
 
 **How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. Clues from separate records can connect a new observation to a memory when only one history fits. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://2049lab.github.io/timem/processors/) or a [local similarity scorer](https://2049lab.github.io/timem/bge/). Overviews quote the evidence.
 
-**How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://2049lab.github.io/timem/architecture/)
+**How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Trace a failure across three sources](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://2049lab.github.io/timem/architecture/)
 
 ## Already have timestamped observations?
 
@@ -284,7 +250,7 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 | --- | --- |
 | [Changing memories](https://github.com/2049lab/timem/blob/main/examples/evolution.py) | Reconstruct a first ride as evidence arrives out of order. |
 | [Raw media](https://github.com/2049lab/timem/blob/main/examples/media.py) | Measure two tones, reuse subtitles, compare photo brightness and find a sensor transition. |
-| [No tags](https://github.com/2049lab/timem/blob/main/examples/untagged.py) | Follow a renamed permit through six months of conversation, then correct the link. |
+| [No tags](https://github.com/2049lab/timem/blob/main/examples/untagged.py) | Trace failed orders through a checkout outage to a database report, then compare the evidence before and after a correction. |
 | [Project history](https://github.com/2049lab/timem/blob/main/examples/story.py) | Trace a review through team chat, an AI session, drawings and a corrected report. |
 | [Motion sensors](https://github.com/2049lab/timem/blob/main/examples/imu.py) | Use a boarding record to reconsider what looks like walking in three-axis acceleration data. |
 | [Overnight sleep log](https://github.com/2049lab/timem/blob/main/examples/sleep.py) | Pair two manual entries across midnight, even when the wake entry arrives first. |

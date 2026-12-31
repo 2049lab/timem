@@ -96,7 +96,8 @@ for (const lang of languages) {
       check(path, 'alternate language URL', entry.alternates[l ? 'zh-CN' : 'en'], target)
     }
 
-    if (['', 'concepts/streams', 'concepts/memory'].includes(route)) {
+    if (route === '') check(path, 'overview diagram', entry.diagrams, ['overview'])
+    if (['concepts/streams', 'concepts/memory'].includes(route)) {
       check(path, 'interactive diagrams', entry.diagrams, ['timem-figure', 'lanes', 'hierarchy'])
     }
     const markdown = read(lang + source(route))

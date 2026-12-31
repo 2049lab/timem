@@ -2,7 +2,7 @@
 # requires-python = ">=3.9"
 # dependencies = ["timem-core>=0.9.0,<0.10"]
 # ///
-"""Which database did Atlas choose? Run with --export to share just the settings."""
+"""Which database was approved? Run with --export to share just the settings."""
 
 import argparse
 import json
@@ -11,9 +11,9 @@ from pathlib import Path
 from timem import Memory, RetrievalPipeline, Stream
 
 MESSAGES = [
-    "拍板：Atlas 使用 SQLite。",
-    "拍板：Atlas 改用 PostgreSQL。",
-    "建议：Atlas 可以尝试 MySQL。",
+    "拍板：使用 SQLite 数据库。",
+    "拍板：改用 PostgreSQL 数据库。",
+    "建议：试试 MySQL 数据库。",
 ]
 PROJECT = Stream("project", "chat", rules=(("拍板：", "decision"), ("建议：", "open")))
 RECENT = RetrievalPipeline(ranking="recent")
@@ -27,7 +27,7 @@ def populate(memory):
 
 
 def show(label, memory, **options):
-    (hit,) = memory.search("Atlas", limit=1, **options)
+    (hit,) = memory.search("数据库", limit=1, **options)
     point = hit.points[0]
     print(f"{label}  [{point.stage}] {point.text}")
     return hit.ref.source
@@ -56,7 +56,7 @@ def main():
         earlier = show("On Jan 1", m, as_of="2025-01-01T23:00:00Z")
         if not args.config:
             assert (baseline, tagged, selected, earlier) == ("3", "3", "2", "1")
-            assert not m.search("Orion")
+            assert not m.search("缓存")
 
 
 if __name__ == "__main__":
