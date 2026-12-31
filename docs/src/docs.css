@@ -1,5 +1,9 @@
-:root[data-theme='dark'] .site-title img {filter:brightness(0) invert(1)}
-:root[data-theme='light'] .site-title img {filter:brightness(0)}
+/* The Ti tile is the first half of the wordmark, including at phone widths. */
+header.header .site-title > img {
+  width: auto;
+  max-width: none;
+  height: 32px;
+}
 .sl-markdown-content :is(h2,h3,h4,p,li) {overflow-wrap:anywhere}
 .sl-markdown-content :is(p,li):lang(zh-CN) {line-height:1.85}
 .sl-markdown-content:lang(zh-CN):has(h3#personal-context) table :is(th,td):first-child {
@@ -35,7 +39,7 @@
 }
 @media(max-width:1023px){
   .header .site-title {display:flex;font-size:15px;}
-  .header .site-title img {width:23px;height:23px}
+  header.header .site-title > img {height:28px}
   .title-wrapper>div {gap:14px;}
   black-menu-button {order:-1;}
   black-menu-button .label {display:none;}
@@ -63,6 +67,6 @@
   .header.header {padding-inline:14px;}
 }
 @media(max-width:365px) {
-  .header .site-title img {display:none;}
+  header.header .site-title > img {height:24px}
   .title-wrapper>div {gap:6px;}
 }

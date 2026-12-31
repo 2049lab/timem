@@ -12,6 +12,7 @@ import skia
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "docs/media"
+BRAND = ROOT / "src/timem/brand"
 CACHE = ROOT / "build/film"
 CACHE.mkdir(exist_ok=True, parents=True)
 ART.mkdir(exist_ok=True, parents=True)
@@ -227,9 +228,9 @@ def tile(c, x, y, size):
     c.restore()
 
 
-def wordmark(c, x, y, size):
+def wordmark(c, x, y, size, color=WHITE):
     tile(c, x, y - size * 0.875, size * 1.06)
-    text(c, "Mem", x + size * 1.115, y, size, weight=760, track=-size * 0.065)
+    text(c, "Mem", x + size * 1.115, y, size, color, weight=760, track=-size * 0.065)
 
 
 def hero(c, t=0):
@@ -247,6 +248,22 @@ def save(draw, path, w=1600, h=500, scale=1.5):
     surface.makeImageSnapshot().save(str(path), skia.kPNG)
 
 
+def save_brand():
+    """Export the same Ti tile and lettering for the site and the offline viewer."""
+    BRAND.mkdir(exist_ok=True)
+    save(lambda c: tile(c, 0, 0, 96), BRAND / "icon.png", 96, 96, scale=1)
+    for name, color in [("logo", 0x111724), ("logo-dark", WHITE)]:
+        # Position the tile flush with the canvas, leaving room for the final m.
+        save(
+            lambda c, color=color: wordmark(c, 0, 87.5, 100, color),
+            BRAND / f"{name}.png",
+            332,
+            106,
+            scale=1,
+        )
+
+
 if __name__ == "__main__":
+    save_brand()
     save(hero, ART / "header.png")
     save(hero, CACHE / "preview.png", scale=0.77)

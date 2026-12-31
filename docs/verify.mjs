@@ -9,6 +9,13 @@ const root = new URL('https://2049lab.github.io' + base + '/')
 const paths = new Map()
 const refs = []
 const errors = new Set()
+// Match the generated image bytes, independent of Astro's asset hashes.
+const brand = ['logo.png', 'logo-dark.png', 'icon.png'].map(name => {
+  const original = readFileSync('../src/timem/brand/' + name)
+  if (!original.equals(readFileSync('dist/' + name))) errors.add('Stale public artwork: ' + name)
+  return { name, original }
+})
+const wordmarks = new Map()
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
 const text = node => node.value ?? node.childNodes?.map(text).join('') ?? ''
 const disk = path => join('dist', decodeURIComponent(path.slice(root.pathname.length)), path.endsWith('/') ? 'index.html' : '')
@@ -36,6 +43,18 @@ function visit(node, entry, main = false, article = false) {
     entry.anchors.add(attrs.id)
   }
   if (tag === 'html') entry.lang = attrs.lang
+  if (tag === 'link' && attrs.rel?.split(' ').includes('icon')) entry.icon = attrs.href
+  if (classes.includes('site-title')) {
+    for (const img of node.childNodes.filter(child => child.tagName === 'img')) {
+      const src = img.attrs.find(attr => attr.name === 'src')?.value
+      if (!src?.startsWith(root.pathname)) continue
+      if (!wordmarks.has(src)) {
+        const bytes = readFileSync(disk(src))
+        wordmarks.set(src, brand.find(file => file.original.equals(bytes))?.name)
+      }
+      entry.logos.push(wordmarks.get(src))
+    }
+  }
   if (tag === 'link' && attrs.rel === 'canonical') entry.canonical = attrs.href
   if (tag === 'link' && attrs.rel === 'alternate') entry.alternates[attrs.hreflang] = attrs.href
   if (tag === 'a' && classes.includes('translation')) entry.languages.push([attrs.hreflang, attrs.href, text(node).trim()])
@@ -77,9 +96,11 @@ function visit(node, entry, main = false, article = false) {
 function inspect(pathname) {
   const entry = {
     pathname, anchors: new Set(), headings: [], languages: [], alternates: {},
-    sidebar: [], mobile: [], parts: [], examples: [], diagrams: []
+    logos: [], sidebar: [], mobile: [], parts: [], examples: [], diagrams: []
   }
   visit(parse(read(disk(pathname))), entry)
+  check(pathname, 'TiMem icon', entry.icon, root.pathname + 'icon.png')
+  check(pathname, 'light and dark TiMem wordmarks', entry.logos.sort(), ['logo-dark.png', 'logo.png'])
   paths.set(pathname, entry)
   return entry
 }

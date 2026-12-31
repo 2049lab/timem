@@ -228,3 +228,17 @@ def test_html_keeps_untrusted_text_in_inert_json_and_hashes_the_bundled_script()
     script = html.split("<script>", 1)[1].split("</script>", 1)[0]
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     assert f"default-src 'none'; script-src 'sha256-{digest}'" in html
+
+
+def test_offline_viewer_embeds_the_project_wordmark_and_icon():
+    import base64
+    from importlib.resources import files
+
+    with Memory() as m:
+        page = m.visualize()
+    brand = files("timem").joinpath("brand")
+    for attr, name in [("src", "logo.png"), ("href", "icon.png")]:
+        encoded = base64.b64encode(brand.joinpath(name).read_bytes()).decode("ascii")
+        assert f'{attr}="data:image/png;base64,{encoded}"' in page
+    assert 'alt="TiMem"' in page
+    assert "img-src data:;" in page

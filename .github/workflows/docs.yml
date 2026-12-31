@@ -2,9 +2,9 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'README.md', 'pyproject.toml', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'src/timem/brand/**', 'README.md', 'pyproject.toml', '.github/workflows/docs.yml']
   pull_request:
-    paths: ['docs/**', 'README.md', 'pyproject.toml', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'src/timem/brand/**', 'README.md', 'pyproject.toml', '.github/workflows/docs.yml']
   workflow_dispatch:
 
 permissions:

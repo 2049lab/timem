@@ -2,9 +2,10 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TiMem · 记忆时间线</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,__ICON__">
 <style>
 :root{--blue:#3458ff;--ink:#181920;--rule:#d6d9e2;--soft:#f3f5ff;--muted:#686e7b;--left:clamp(146px,12vw,185px);--head:clamp(62px,7.4vh,76px);--bar:clamp(68px,9vh,92px);--pad:clamp(16px,1.65vw,26px)}
 *{box-sizing:border-box}
@@ -12,11 +13,9 @@ body{margin:0;font:clamp(14px,1.12vw,17px)/1.45 -apple-system,BlinkMacSystemFont
 button,input,select{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer;text-align:inherit}button:hover{color:var(--blue)}button:disabled{cursor:default;color:#aaa}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #8c9eff;outline-offset:2px}
 svg{display:block;flex:none;width:1.3em;height:1.3em;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
-header,nav,.flex,.group,.filter,.tools,.view,.key,.brand,.when,.link,.label{display:flex;align-items:center}
+header,nav,.flex,.group,.filter,.tools,.view,.key,.when,.link,.label{display:flex;align-items:center}
 header,nav{padding:0 var(--pad);height:var(--head);gap:clamp(12px,1.8vw,28px);border-bottom:1px solid #c6cbd6}
-.brand{font-size:clamp(21px,2vw,30px);font-weight:720;letter-spacing:-.02em;gap:12px}
-.mark{width:1em;height:.81em;display:grid;align-content:space-between}
-.mark i{height:.145em;border-radius:6px;background:var(--blue)}.mark i:nth-child(2){width:79%}.mark i:last-child{width:54%}
+.brand{height:clamp(28px,2.4vw,36px);width:auto;flex:none}
 header h1{margin:0;font-size:1.48em;line-height:1.1;font-weight:600;padding-left:var(--pad);border-left:1px solid #343741}
 .filter{margin-left:auto;width:clamp(220px,22vw,340px);padding:0 .7em;color:#797f8c;gap:.6em;height:2.55em;border:1px solid #bdc3cf;background:#fcfcfd;border-radius:9px}
 .filter input{border:none;min-width:0;width:100%;background:none;color:var(--ink);outline:none}.filter:focus-within{border-color:var(--blue)}
@@ -84,7 +83,7 @@ details{margin:.9em 0}summary{cursor:pointer;color:var(--blue)}
 .tile:hover{border-color:var(--blue)}.tile[aria-pressed=true]:hover{color:white}
 @media (max-width:1100px){.lane{gap:.62em;padding-left:11px}nav{gap:.92em}.view{min-width:0;padding:0 .85em}}
 @media (max-width:850px){main{display:block;height:auto}#scroll{flex:1;min-height:0}section{height:min(72dvh,650px);min-height:430px}aside{border-left:0;border-top:1px solid var(--rule);padding-bottom:50px}.quote{max-height:none}.group .line,nav>.line{display:none}.view{padding:0 .7em}.filter{width:180px}.key{gap:16px}#summary{font-size:.8em}}
-@media(max-width:600px){:root{--pad:13px;--left:96px;--head:55px;--bar:96px}nav{flex-wrap:wrap;justify-content:space-between;gap:6px;padding:7px var(--pad)}#range{order:-2;max-width:73%;font-size:17px}#zone{font-size:12px}header{gap:9px;flex-wrap:wrap}header h1{display:none}.brand{font-size:20px;gap:6px}.filter{flex:1;width:auto;min-width:70px;height:32px}.group{margin:0;width:100%;justify-content:flex-end}.flex{position:absolute;margin-top:44px}.view{font-size:13px;min-height:34px;padding:0 6px;gap:4px}.tools button{width:32px;min-height:33px}.fit{min-height:33px;padding:0 9px}.lane{margin-left:0;padding-left:10px;gap:6px}.lane b{font-size:14px}.lane small{font-size:12px}.lane>svg{width:16px;height:16px}.key{font-size:12px;height:42px;min-height:42px;gap:12px}.key i{width:22px}.key span{gap:5px}#summary{font-size:11px}#map.graph{min-width:630px}section{height:58dvh;min-height:390px}}
+@media(max-width:600px){:root{--pad:13px;--left:96px;--head:55px;--bar:96px}nav{flex-wrap:wrap;justify-content:space-between;gap:6px;padding:7px var(--pad)}#range{order:-2;max-width:73%;font-size:17px}#zone{font-size:12px}header{gap:9px;flex-wrap:wrap}header h1{display:none}.brand{height:25px}.filter{flex:1;width:auto;min-width:70px;height:32px}.group{margin:0;width:100%;justify-content:flex-end}.flex{position:absolute;margin-top:44px}.view{font-size:13px;min-height:34px;padding:0 6px;gap:4px}.tools button{width:32px;min-height:33px}.fit{min-height:33px;padding:0 9px}.lane{margin-left:0;padding-left:10px;gap:6px}.lane b{font-size:14px}.lane small{font-size:12px}.lane>svg{width:16px;height:16px}.key{font-size:12px;height:42px;min-height:42px;gap:12px}.key i{width:22px}.key span{gap:5px}#summary{font-size:11px}#map.graph{min-width:630px}section{height:58dvh;min-height:390px}}
 #range:disabled{opacity:1;color:var(--ink);cursor:default;appearance:none}
 #map .axis small{font-weight:400;font-size:.72em}
 .lane{padding-left:1em;gap:.7em}
@@ -95,7 +94,7 @@ details{margin:.9em 0}summary{cursor:pointer;color:var(--blue)}
 </style>
 </head>
 <body>
-<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>TiMem</div><h1>记忆时间线</h1>
+<header><img class="brand" alt="TiMem" src="data:image/png;base64,__LOGO__"><h1>记忆时间线</h1>
 <label class="filter" id="filter"><input id="search" type="search" aria-label="搜索记忆" placeholder="搜索记忆"></label><button id="zone" title="切换本地时间与 UTC"></button></header>
 <nav aria-label="视图工具"><select id="range" aria-label="选择月份"></select><span class="line"></span>
 <div class="flex"><button id="time" class="view">时间线</button><button id="graph" class="view">关联图</button></div>

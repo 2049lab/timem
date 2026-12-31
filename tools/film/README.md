@@ -1,5 +1,13 @@
 # Render the TiMem film
 
+## TiMem logo
+
+The TiMem wordmark combines the titanium tile (`Ti`, atomic number `22`) with `Mem`. Use the complete wordmark on [light](../../src/timem/brand/logo.png) or [dark](../../src/timem/brand/logo-dark.png) backgrounds. The [tile alone](../../src/timem/brand/icon.png) is the icon for square spaces such as browser tabs.
+
+Edit `tile()` and `wordmark()` in [render.py](render.py). Run the renderer to regenerate the README header and the PNGs in [the shared artwork directory](../../src/timem/brand/). The documentation site serves these files directly. The offline viewer embeds the light version and the icon from the Python package.
+
+## Rendering
+
 The timeline in the film is driven by [an executable review](demo.py). The script asks the SDK for three historical traces and verifies each decision and its references. [The renderer](render.py) draws the titanium tile, lettering and three flowing bundles of curves. [The film](film.py) animates the diagram and synthesizes a quiet original score.
 
 From the repository root, use Python with FFmpeg on your PATH. FFmpeg needs the libx264 and AAC encoders. The drawing tools are optional and never imported by the SDK.

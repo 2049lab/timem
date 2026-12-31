@@ -132,7 +132,11 @@ def render(data: dict[str, Any]) -> str:
     import hashlib
     from importlib.resources import files
 
-    template = files("timem").joinpath("viewer.html").read_text(encoding="utf-8")
+    package = files("timem")
+    template = package.joinpath("viewer.html").read_text(encoding="utf-8")
+    for asset in ("logo", "icon"):
+        image = package.joinpath("brand").joinpath(f"{asset}.png").read_bytes()
+        template = template.replace(f"__{asset.upper()}__", base64.b64encode(image).decode())
     js = template.split("<script>", 1)[1].split("</script>", 1)[0]
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
     encoded = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", r"\u003c")

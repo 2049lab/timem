@@ -341,4 +341,4 @@ PYTHONPATH=src python benchmarks/evolution.py
 
 [CI](https://github.com/2049lab/timem/blob/main/.github/workflows/ci.yml) runs additional benchmarks and checks the installed wheel. If you change packaging, [test the wheel in a separate environment](https://2049lab.github.io/timem/releasing/#test-the-installed-wheel). In your PR, include the commands you ran and any checks you skipped.
 
-[MIT license](https://github.com/2049lab/timem/blob/main/LICENSE)
+[TiMem logo and artwork](https://github.com/2049lab/timem/blob/main/tools/film/README.md#timem-logo) · [MIT license](https://github.com/2049lab/timem/blob/main/LICENSE)
