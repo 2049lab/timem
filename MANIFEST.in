@@ -1,6 +1,6 @@
 include LICENSE README.md
 include benchmarks/*.py
-include docs/*.md
+include docs/*.md docs/media/*.svg
 include examples/*.py examples/*.swift
 include tests/*.py
 recursive-include docs/start *.md

@@ -4,13 +4,13 @@ description: Decide whether TiMem fits your application. Check what historical r
 
 # When to use TiMem
 
-Use TiMem when your Python application needs to show **what was known at a specific time** and **which source supported it**. A corrected report can change today’s view of an incident while an earlier query still shows the version available to the on-call engineer.
+Use TiMem to follow a subject across time and across sources. Write messages, transcripts, logs and measurements as they happen. Open the history as a whole, or follow a result back to one message or a few seconds of audio.
 
 ## What do you need to retrieve?
 
 | Requirement | Starting point |
 | --- | --- |
-| Check which reports were available when a decision was made | Set `observed_at` on each revision and [query with `as_of`](quickstart.md). |
+| Check which reports were available when a decision was made | Set `observed_at` on each revision and [query with `as_of`](../concepts/time.md). |
 | Verify a result against its source | Keep the hit’s `ref` and the query cutoff. [Open that revision](../reference/reading.md#get-versions-and-content) with `get`. |
 | Rank an approved decision above a later suggestion | [Label messages with `Stream` and rank them with `RetrievalPipeline`](install.md#verify-the-installation). |
 | Follow related events across logs, messages and transcripts | Use [`memories`](../concepts/memory.md) to inspect episodes and the latest supported state. |

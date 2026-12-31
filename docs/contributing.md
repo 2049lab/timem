@@ -20,14 +20,14 @@ Start a bug fix with a failing regression test. For changes to grouping or retri
 
 ## Work on the docs
 
-The site uses VitePress with Node.js 24. Run the following commands from the repository root.
+The site uses Astro Starlight + Starlight Black with Node.js 24. Run the following commands from the repository root.
 
 ```sh
 npm ci --prefix docs
 npm run dev --prefix docs
 ```
 
-Open the printed URL under `/timem/`. Each page is Markdown. Keep links relative to the source file. For a new core topic, add the matching Chinese page under `docs/zh/` and update [navigation](https://github.com/2049lab/timem/blob/main/docs/.vitepress/navigation.mjs). Spell out the required version when a feature needs a checkout. Keep benchmarks tied to the code and data that produced them.
+Open the printed URL under `/timem/`. Each page is Markdown. Keep links relative to the source file. For every new page, add the matching Chinese page under `docs/zh/` and update [navigation](https://github.com/2049lab/timem/blob/main/docs/navigation.mjs). Keep the same routes, navigation order, heading levels, examples, figures and section IDs in both languages. Switching languages should keep the reader in the same section. Keep benchmarks tied to the code and data that produced them.
 
 Before opening a pull request, run the link check and test the selected standalone examples against the released package in a fresh Python 3.11 environment.
 
@@ -35,7 +35,7 @@ Before opening a pull request, run the link check and test the selected standalo
 npm run build --prefix docs
 python3.11 -m venv .venv/docs
 .venv/docs/bin/python -m pip install timem-core==0.9.0
-.venv/docs/bin/python -I docs/.vitepress/check_examples.py
+.venv/docs/bin/python -I docs/check_examples.py
 ```
 
 The [Pages workflow](https://github.com/2049lab/timem/actions/workflows/docs.yml) checks pull requests and deploys changes from `main`. Package releases have a [separate workflow](releasing.md).

@@ -17,8 +17,9 @@ digest against the manifest. Install the wheel by passing its path to
 
 ## Replay an older journal
 
-**The current SQLite layout requires a fresh database when upgrading from an
-older format.** Opening an incompatible journal raises `ValueError`. The SDK
+TiMem 0.9.0 reads and writes 0.8.0 journals directly. Back up your SQLite file before upgrading.
+
+Only replay your data if TiMem rejects an older file format with `ValueError`. The SDK
 provides no in-place conversion. `rebuild=True` reprocesses a user's saved
 inputs within a compatible database. It cannot convert an older file.
 

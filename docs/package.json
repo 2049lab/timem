@@ -3,13 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vitepress dev",
-    "build": "vitepress build && node .vitepress/verify.mjs",
-    "preview": "vitepress preview"
+    "dev": "node prepare.mjs && astro dev",
+    "build": "node prepare.mjs && astro build && node verify.mjs",
+    "preview": "astro preview"
   },
-  "devDependencies": {
-    "vitepress": "1.6.4",
-    "vue": "^3.5.13",
-    "parse5": "^7.3.0"
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.4",
+    "@fontsource-variable/geist": "6.0.2",
+    "@fontsource-variable/geist-mono": "6.0.2",
+    "astro": "7.5.5",
+    "parse5": "^7.3.0",
+    "starlight-theme-black": "0.7.3"
   }
 }

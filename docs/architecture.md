@@ -1,24 +1,10 @@
-# How timem reconstructs an experience
+# How TiMem builds and retrieves a memory
 
-**Storage change on main.** Create a new database and replay the upstream originals and revisions in observation order. Older SQLite layouts are rejected before any changes. Keep the old database for historical audits. See [upgrades](releasing.md).
+A source is the unit of correction. A segment is the unit of retrieval. Each segment has one direct source and can cite earlier segments that the processor used.
 
-A source is the unit of correction. A segment is the unit of retrieval. Each segment has one direct source and zero or more links to earlier segments consulted by its processor.
+![A versioned event produces segments and points. The cue index and memory state supply evidence for a query.](media/architecture.svg)
 
-```mermaid
-flowchart LR
-    A[Bytes or URI and supplied results] --> B[Requested recognition]
-    B --> C[Versioned event]
-    C --> D[Stream processor]
-    D --> E[Segments and points]
-    E --> F[Episode and memory state]
-    E --> G[Cue index]
-    G -->|earlier hints| D
-    D --> W[Watched intervals]
-    W -->|late input or edit| D
-    G --> H[Selected evidence]
-    F --> H
-    H --> I[Question overview]
-```
+The solid arrows trace a write through to a query result. The dashed arrows show how earlier hints and later corrections reach the stream processor.
 
 ## What a model can change
 

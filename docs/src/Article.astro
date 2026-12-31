@@ -1,0 +1,10 @@
+---
+import Content from '@astrojs/starlight/components/MarkdownContent.astro'
+import MemoryFigure from './MemoryFigure.astro'
+
+const { id } = Astro.locals.starlightRoute.entry
+const path = id.replace(/^zh\/?/, '')
+const figure = ['', 'index', 'concepts/memory', 'concepts/streams'].includes(path)
+---
+{figure && <MemoryFigure layers={path === 'concepts/memory'} />}
+<Content><slot /></Content>

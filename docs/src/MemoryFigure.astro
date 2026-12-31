@@ -1,0 +1,286 @@
+---
+const zh = Astro.locals.starlightRoute.lang === 'zh-CN'
+const t = (en: string, cn: string) => zh ? cn : en
+const { layers } = Astro.props
+const streams = [
+  ['chat', 'M2 2h14v10H7l-5 4z M6 6h6 M6 9h3'],
+  ['ci','M2 3h14v12H2z M5 7l2 2-2 2 M10 11h3'],
+  ['review','M9 1l8 8-8 8-8-8Z M6 9l2 2 4-4'],
+  ['notes','M3 1h8l4 4v12H3z M11 1v5h4 M6 9h6 M6 12h4']
+]
+// Event letters are stable across the time and grouping views.
+const events = [
+  ['A',0,0,t('RX17 started','RX17 启动'),'first'],
+  ['B',3,2,t('Update docs','更新文档'),'other'],
+  ['C',1,4,t('Failed','构建失败'),'first'],
+  ['D',2,5,t('Hold','暂缓'),'first'],
+  ['E',1,4,t('Passed','构建通过'),'second'],
+  ['F',2,5,t('Ready','就绪'),'second']
+] as const
+const citations = [[0,3],[2,3],[4,5]]
+const topics = [
+  [t('Select a date to see which records the review cites.','选择日期，查看复核引用了哪些记录。'), t('Six events, three episodes, two histories.','六个事件，三次经历，两段记忆。')],
+  [t('D cites the start message A and failed build C.','D 引用启动消息 A 和失败日志 C，决定暂缓。'), t('A, C and D form the first RX17 episode.','A、C、D 组成 RX17 的第一次经历。')],
+  [t('F cites only the passing build E.','F 只引用当天的通过日志 E，判断已就绪。'), t('E and F form a new episode in the same RX17 history.','E、F 组成第二次经历，延续同一段 RX17 记忆。')]
+]
+const labels = [
+  ['Stream',t('Input','数据流')],['Event',t('Record','事件')],['Segment',t('Evidence','片段')],
+  ['Episode',t('Occurrence','经历')],['Story',t('History','记忆')]
+]
+const checks = [
+  ['first',t('May 7','5 月 7 日')], ['second',t('May 8','5 月 8 日')], ['other',t('Note','笔记')]
+] as const
+const layouts = [false, true].map(small => {
+  const width = small ? 380 : 690
+  const left = small ? 68 : 111
+  const split = small ? 270 : 448
+  const day1 = small ? 92 : 154
+  const day2 = small ? 303 : 543
+  const step = small ? 31 : 51
+  const x = events.map(([, ,minute,,group]) => group === 'second' ? day2+(minute-4)*(small ? 43 : step) : day1+minute*step)
+  const y = [99,166,233,300]
+  const tracks = citations.map(([from, to]) => {
+    const a = x[from], b = x[to], top = y[events[from][1]], end = y[events[to][1]]
+    const reach = (b-a)*(from === 0 ? .48 : .81)
+    return { group:events[from][4], d:'M'+a+' '+top+' C'+(a+reach)+' '+top+' '+(b-reach)+' '+end+' '+b+' '+end }
+  })
+  const columns = small ? [89,137,185,233,281,338] : [153,242,331,420,509,607]
+  return {
+    small, width, left, split, x, y, tracks, columns, cls: small ? 'compact':'wide',
+    sources:small ? [89,155,256,338] : [153,286,465,607],
+    episode:small ? {first:137,second:257,other:338} : {first:242,second:465,other:607},
+    story:small ? {first:197,second:197,other:338} : {first:353,second:353,other:607}
+  }
+})
+function curve(x: number, y: number, dest: number) {
+  return 'M'+x+' '+y+' C'+x+' '+(y+21)+' '+dest+' '+(y+15)+' '+dest+' '+(y+36)
+}
+---
+<timem-figure class:list={['model', { layers }]} data-focus="all" data-labels={JSON.stringify(topics)}>
+  <div class="bar">
+    <div class="tabs" role="group" aria-label={t('Diagram view','图示视角')}>
+      <button data-mode="lanes" aria-pressed={!layers}>{t('Event streams','事件流')}</button>
+      <button data-mode="layers" aria-pressed={layers}>{t('Memory model','记忆层次')}</button>
+    </div>
+    <button class="motion" aria-label={t('Pause motion','暂停流动')} data-play={t('Play motion','开始流动')} data-pause={t('Pause motion','暂停流动')}>
+      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path class="stop" d="M7 4v12M13 4v12" stroke="currentColor" stroke-width="2.2"/><path class="start" d="M5 3L16 10 5 17Z" fill="currentColor"/></svg>
+    </button>
+  </div>
+  <div class="canvas" data-pagefind-ignore>
+    <svg class="lanes" role="img" aria-label={t('Four streams over two days. Review D cites chat A and build C. Review F cites only build E. Note B is independent.','四条流，两天的记录。复核 D 引用聊天 A 和构建 C，复核 F 只引用构建 E。笔记 B 独立。')}>
+      {layouts.map(({small, width, left, split, x, y, tracks, cls}) => (
+        <svg class={cls} viewBox={'0 0 '+width+' 348'}>
+          <text class="small" x={small?13:20} y="30">UTC</text>
+          <text class="date" x={left+6} y="30">{checks[0][1]}</text>
+          <text class="date" x={split+14} y="30">{checks[1][1]}</text>
+          <path d={'M'+split+' 15V330'} class="split"/>
+          {streams.map(([name, icon], i) => (
+            <g transform={'translate(0 '+y[i]+')'}>
+              {!small && <path d={icon} transform="translate(20 -9)" stroke="var(--faint)" fill="none" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>}
+              <text x={small?12:48} y="5" class="name">{name}</text>
+              <path class="track" d={'M'+left+' 0H'+(split-10)+'m20 0H'+(width-16)+'l-4 -3m4 3-4 3'}/>
+            </g>
+          ))}
+          {events.map(([,lane,minute],i) => (
+            <g transform={'translate('+x[i]+' 0)'}>
+              <text class="time" y="61" text-anchor="middle">{small && i!==0 && i!==4 ? ':0'+minute : '09:0'+minute}</text>
+              <path class="guide" d={'M0 69V'+(y[lane]-(lane===1 ? 37 : 13))}/>
+            </g>
+          ))}
+          {tracks.map(({group,d}, i) => (
+            <g class={group} style={'--offset:' + (i === 1 ? '-1.6s' : i === 2 ? '-.7s' : '0s')}>
+              <path class="halo" d={d}/>
+              <path class="wire" d={d}/>
+              <path class="pulse tail" d={d} pathLength="100"/>
+              <path class="pulse" d={d} pathLength="100"/>
+              <path class="pulse spark" d={d} pathLength="100"/>
+            </g>
+          ))}
+          {events.map(([id, lane,,label,group],i) => (
+            <g transform={'translate('+x[i]+' '+y[lane]+')'} class={'event '+group} data-select={group === 'other' ? undefined : group}>
+              <circle class="aura" r="16"/>
+              {lane===2
+                ? <rect x="-10.5" y="-10.5" width="21" height="21" rx="5" class="mark" transform="rotate(45)"/>
+                : <circle r="12" class="mark"/>}
+              <text class="letter" y="4.5" text-anchor="middle">{id}</text>
+              <text class="caption" x={lane===0 && small ? 3 : 0} y={lane===1 ? -21 : 32} text-anchor="middle">{label}</text>
+              <circle r="21" fill="transparent"/>
+            </g>
+          ))}
+        </svg>
+      ))}
+    </svg>
+    <svg class="hierarchy" role="img" aria-label={t('Each event produces one segment here. A, C and D form the first RX17 episode. E and F form the second. B has a separate history.','这里每个事件产生一个片段。A、C、D 组成 RX17 的第一次经历，E、F 组成第二次经历，B 单独形成一段记忆。')}>
+      {layouts.map(({small, width, left, cls, columns, sources, episode, story}) => (
+        <svg class={cls} viewBox={'0 0 '+width+' 348'}>
+          {labels.map(([label,detail],i) => (
+            <g transform={'translate(0 '+(42+65*i)+')'}>
+              <text x={small?10:20} y={small?5:-3} class="name">{label}</text>
+              {!small && <text x="20" y="15" class="small">{detail}</text>}
+              <path d={'M'+left+' 0H'+(width-16)} class="guide"/>
+            </g>
+          ))}
+          {[0,2,3,4,5,1].map((eventIndex,i) => {
+            const [id, lane,,,group] = events[eventIndex]
+            const x = columns[i]
+            return (
+              <g class={group}>
+                {[curve(sources[lane],56,x),curve(x,121,x),curve(x,186,episode[group])].map((d, index) => (
+                  <g style={'--offset:'+(-3+index*.72)+'s'}>
+                    <path class="gap" d={d}/>
+                    <path d={d} class="wire"/>
+                    {group!=='other' && <path class="pulse" d={d} pathLength="100"/>}
+                  </g>
+                ))}
+                <circle r="12" cx={x} cy="107" class="mark"/>
+                <text x={x} y="111.5" text-anchor="middle" class="letter">{id}</text>
+                <rect class="chip" x={x-(small?21:28)} y="159" width={small?42:56} height="26" rx="6"/>
+                <text x={x} y="177" text-anchor="middle" class="item">{id}[0]</text>
+              </g>
+            )
+          })}
+          {streams.map(([name], i) => <text x={sources[i]} y="47" class="name" text-anchor="middle">{name}</text>)}
+          {checks.map(([group, label]) => (
+            <g class={group} data-select={group === 'other' ? undefined : group}>
+              <path class="wire" d={curve(episode[group],251,story[group])}/>
+              {group!=='other' && <path class="pulse" d={curve(episode[group],251,story[group])} pathLength="100" style="--offset:-.84s"/>}
+              <rect class="chip" x={episode[group]-(small?32:52)} y="222" width={small?64:104} height="30" rx="7"/>
+              <text class="caption" x={episode[group]} y="242" text-anchor="middle">{label}</text>
+            </g>
+          ))}
+          <rect class="story" x={story.first-(small?50:73)} y="287" width={small?100:146} height="30" rx="8"/>
+          <text class="ending" x={story.first} y="307" text-anchor="middle">RX17</text>
+          <g class="other">
+            <rect class="chip" x={story.other-(small?32:52)} y="287" width={small?64:104} height="30" rx="8"/>
+            <text class="caption" x={story.other} y="307" text-anchor="middle">{t('Docs','文档')}</text>
+          </g>
+        </svg>
+      ))}
+    </svg>
+  </div>
+  <div class="foot">
+    <div class="focus" role="group" aria-label={t('Highlight evidence','高亮证据')}>
+      {['first','second'].map((key,i)=><button data-select={key} aria-pressed="false">{i ? t('May 8','5 月 8 日') : t('May 7','5 月 7 日')}</button>)}
+    </div>
+    <span aria-live="polite">{topics[0][layers?1:0]}</span>
+  </div>
+</timem-figure>
+<script>
+  class TiMemFigure extends HTMLElement {
+    connectedCallback() {
+      const labels = JSON.parse(this.dataset.labels!)
+      const motion = this.querySelector<HTMLButtonElement>('.motion')!
+      const pause = (value: boolean) => {
+        this.classList.toggle('paused', value)
+        const label = value ? motion.dataset.play! : motion.dataset.pause!
+        motion.setAttribute('aria-label', label)
+        motion.title = label
+      }
+      pause(matchMedia('(prefers-reduced-motion: reduce)').matches)
+      const update = () => {
+        const focus = this.dataset.focus!
+        const layers = this.classList.contains('layers')
+        this.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(button => {
+          button.setAttribute('aria-pressed', String(layers === (button.dataset.mode === 'layers')))
+        })
+        this.querySelectorAll<HTMLButtonElement>('button[data-select]').forEach(button => {
+          button.setAttribute('aria-pressed', String(focus === button.dataset.select))
+        })
+        this.querySelector('[aria-live]')!.textContent = labels[['all','first','second'].indexOf(focus)][Number(layers)]
+      }
+      this.onclick = e => {
+        const button = (e.target as Element).closest<HTMLElement>('button, [data-select]')
+        if (!button) return
+        if (button === motion) pause(!this.classList.contains('paused'))
+        if (button.dataset.mode) this.classList.toggle('layers', button.dataset.mode === 'layers')
+        if (button.dataset.select) this.dataset.focus = this.dataset.focus === button.dataset.select ? 'all' : button.dataset.select
+        update()
+      }
+    }
+  }
+  customElements.define('timem-figure', TiMemFigure)
+</script>
+<style>
+.model {
+  --blue:#395cd8; --sea:#008573; --faint:#626b7a; --grid:#dce1e8; --track:#b7c2d0; --dots:#b6c1d142;
+  --paper:var(--background); --ink:white;
+  display:block; overflow:hidden; isolation:isolate; margin:0 0 24px; border:1px solid var(--grid); border-radius:12px;
+  color:var(--foreground); background:var(--paper); font-size:14px; line-height:1.55;
+  box-shadow:0 1px 3px #0b1a3009,0 5px 20px #0b1a3005;
+}
+:global([data-theme=dark]) .model {
+  --blue:#94adff;--sea:#62d2b3;--faint:#a3a9b5;--grid:#343741;--track:#525965;--dots:#7886a32e;
+  --paper:#141518;--ink:#131521;
+}
+.bar,.foot,.tabs,.focus {display:flex;align-items:center}
+.bar {padding:0 14px 0 18px;justify-content:space-between;border-bottom:1px solid var(--grid)}
+button {font:inherit;font-size:13px;font-weight:500;background:none;color:var(--faint);border:0;cursor:pointer;padding:0;}
+button:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
+.tabs {gap:22px;}
+.tabs button {height:44px;border-bottom:2px solid transparent;padding-top:2px;}
+.tabs button[aria-pressed=true] {color:var(--foreground);border-color:currentColor;}
+button:hover {color:var(--foreground)}
+.motion {padding:6px;border-radius:7px}
+.motion:hover {background:var(--muted)}
+.lanes {display:block}
+.start,.paused .stop,.hierarchy,.layers .lanes,.compact {display:none}
+.paused .start,.layers .hierarchy {display:block}
+.canvas {
+  container-type:inline-size;
+  background:radial-gradient(circle at center,var(--dots) .75px, transparent .9px) 0 0/13px 13px,
+             linear-gradient(to bottom,transparent,color-mix(in srgb,var(--blue) 2%,transparent),transparent);
+}
+.canvas>svg {width:100%;height:auto;aspect-ratio:690/348;}
+@container (max-width:535px){
+  .canvas>svg {aspect-ratio:380/348;}
+  .wide {display:none}
+  .compact {display:block}
+}
+text {fill:var(--foreground);font:490 14.5px var(--sl-font,system-ui);}
+.name,.time,.item,.letter,.ending {font-family:var(--sl-font-mono,monospace);font-size:14px;}
+.name,.caption,.date {font-weight:560;}
+.time,.small {font-size:12.6px;fill:var(--faint);}
+.compact :is(.caption,.name,.item) {font-size:13px;}
+.letter {font-size:13px;fill:var(--ink);font-weight:650;}
+.story {fill:var(--foreground)}
+.ending {fill:var(--background);font-weight:600;}
+.first {color:var(--blue)}
+.second {color:var(--sea)}
+.other {color:var(--faint)}
+.track,.halo,.wire,.pulse,.guide,.split,.gap {fill:none;stroke-linecap:round;stroke-linejoin:round;}
+.track {stroke:var(--track);stroke-width:1;}
+.split {stroke:var(--track);stroke-dasharray:3 6;}
+.guide {stroke:var(--grid);stroke-dasharray:2 4;}
+.gap {stroke:var(--paper);stroke-width:6}
+.halo {stroke:currentColor;stroke-width:7;opacity:.06;}
+.wire {stroke:currentColor;opacity:.65;stroke-width:1.6}
+.pulse {stroke:currentColor;stroke-width:3;stroke-dasharray:8 92;--length:8px;animation:flow 3.3s cubic-bezier(.43,.2,.57,.85) infinite;animation-delay:var(--offset);}
+.tail {stroke-dasharray:18 82;--length:18px;stroke-width:4;opacity:.25;}
+.spark {stroke-dasharray:.25 99.75;--length:.25px;stroke-width:4.6;}
+.hierarchy .pulse {animation-duration:3.05s;stroke-dasharray:20 80;--length:20px;}
+@keyframes flow {from{stroke-dashoffset:var(--length)}to{stroke-dashoffset:calc(var(--length) - 100px)}}
+.paused .pulse {animation-play-state:paused;}
+@media(prefers-reduced-motion:reduce) {.pulse {animation-play-state:paused;}.model:not(.paused) .pulse {animation-play-state:running;}}
+.aura {fill:currentColor;opacity:.105;}
+.mark {stroke:var(--paper);stroke-width:2;fill:currentColor;}
+.event[data-select],.hierarchy [data-select] {cursor:pointer;}
+.event[data-select]:hover .aura {opacity:.25}
+.chip {stroke:currentColor;stroke-opacity:.33;fill:currentColor;fill-opacity:.07;}
+@media(prefers-reduced-motion:no-preference) {
+  .first,.second,.other {transition:opacity .22s ease}
+  .lanes,.hierarchy {animation:reveal .25s ease-out}
+}
+@keyframes reveal {from {opacity:.3} to {opacity:1}}
+[data-focus=first] :is(.second,.other), [data-focus=second] :is(.first,.other) {opacity:.25;}
+.foot {font-size:12.5px;color:var(--faint);border-top:1px solid var(--grid);padding:12px 16px;gap:14px;}
+.focus {gap:4px;white-space:nowrap;}
+.focus button {padding:4px 8px;color:var(--foreground);background:var(--muted);border-radius:6px;font-size:12px}
+.focus button[aria-pressed=true] {box-shadow:inset 0 0 0 1px currentColor;}
+.focus button[data-select=first][aria-pressed=true] {color:var(--blue)}
+.focus button[data-select=second][aria-pressed=true] {color:var(--sea)}
+@media(max-width:580px){
+  .foot {display:grid;gap:8px;}
+  .focus button {padding:5px 10px}
+  :global([lang=en]) .foot span {min-height:3.1em;}
+}
+</style>

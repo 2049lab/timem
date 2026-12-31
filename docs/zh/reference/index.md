@@ -2,7 +2,7 @@
 description: 按写入、检索和追溯来源的需求，查找 timem-core 0.9.0 的 Python 方法及返回类型。
 ---
 
-# Python API
+# Python API {#python-api}
 
 本页适用于 [`timem-core` 0.9.0](https://pypi.org/project/timem-core/0.9.0/)，需要 Python 3.9 或更高版本。安装包名为 `timem-core`，导入名为 `timem`。初次使用请参阅[快速上手](../start/quickstart.md)。
 
@@ -52,7 +52,7 @@ with Memory.from_config(settings, user="ops") as journal:
 | 查看每段记忆中有证据支持的最新状态 | [`memories`](./reading.md#memories) | `list[Story]` |
 | 浏览一段时间内的经历 | [`timeline`](./reading.md#timeline) | `list[Episode]` |
 | 追踪引用或定位原文 | [`trace`、`locate`](./types.md#trace-and-locate) | `list[Segment]` 或 `dict` |
-| 查询整理过的文档 | [`knowledge`（英文）](../../knowledge.md) | `list[KnowledgePage]` |
+| 查询整理过的文档 | [`knowledge`](../knowledge.md) | `list[KnowledgePage]` |
 | 生成供个人查看的 HTML 快照 | [`visualize`](./reading.md#visualize) | `str` |
 
 要为单次查询调整检索策略，请参阅[排序选项](./reading.md#ranking-options)和 [`RetrievalPipeline` 的参数约定](./types.md#retrieval-pipeline)。
@@ -61,8 +61,8 @@ with Memory.from_config(settings, user="ops") as journal:
 
 ## 扩展方式 {#extension-points}
 
-- [接入应用（英文）](../../integrations.md)，导入已获授权的记录、片段和修订。
-- [配置数据流（英文）](../../processors.md)，生成分析结果、读取先前的上下文或提供相似度回调。
-- 为媒体[注册识别器（英文）](../../media.md)，或[配置模型（英文）](../../models.md)辅助写入时的判断。
-- 如果应用已自行管理来源索引，可用 `timem.passages.PassageIndex` [检索预处理好的段落（英文）](../../integrations.md#search-already-prepared-passages)。
-- 日志和预处理段落都可以用 `RetrievalPipeline` 和 `RankedCandidate` [配置检索策略（英文）](../../retrieval-pipeline.md)。
+- [接入应用](../integrations.md)，导入已获授权的记录、片段和修订。
+- [配置数据流](../processors.md)，生成分析结果、读取先前的上下文或提供相似度回调。
+- 为媒体[注册识别器](../media.md)，或[配置模型](../models.md)辅助写入时的判断。
+- 如果应用已自行管理来源索引，可用 `timem.passages.PassageIndex` [检索预处理好的段落](../integrations.md#search-already-prepared-passages)。
+- 日志和预处理段落都可以用 `RetrievalPipeline` 和 `RankedCandidate` [配置检索策略](../retrieval-pipeline.md)。

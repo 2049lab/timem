@@ -2,7 +2,7 @@
 description: 在 timem-core 0.9.0 中标识来源版本、定位证据，并追溯处理器引用的片段。
 ---
 
-# 类型与引用
+# 类型与引用 {#types-and-citations}
 
 `Ref` 标识来源的一个版本，`Link` 在此基础上加上片段编号，`locator` 指出证据在来源中的具体位置。引用摘录时，请一并保存它的 `link`、`locators` 和读取时使用的截止时间。
 
@@ -51,7 +51,7 @@ Change(stream, source, revision, at=None, end=None, observed_at=None,
 | `Story.sources` | 汇集结果中所有片段的 `Ref`，去重后保留首次出现的顺序。 |
 | `Story.truncated` | 在 `recall` 中表示检索结果被截断或概览被缩短，在 `memories` 中表示只返回了部分历史。每条摘录是否被截断，需单独检查 `Passage.truncated`。 |
 
-[查询整理过的文档（英文）](../../knowledge.md)时，返回的页面类型是 `timem.knowledge` 中的 `KnowledgePage`。每页包含 `ref`、`item_id`、`library`、`title`、`text`、`aliases`，以及带有版本信息的 `related` 和 `backlinks` 引用。
+[查询整理过的文档](../knowledge.md)时，返回的页面类型是 `timem.knowledge` 中的 `KnowledgePage`。每页包含 `ref`、`item_id`、`library`、`title`、`text`、`aliases`，以及带有版本信息的 `related` 和 `backlinks` 引用。
 
 ## trace 和 locate {#trace-and-locate}
 
@@ -91,7 +91,7 @@ with Memory(user="ops") as journal:
 
 `trace` 沿 `basis` 链接按广度优先顺序追溯引用。`limit` 的取值范围为 1 到 1,000，总数包含起始片段。如果没有引用历史证据，就只返回起始片段。找不到链接时会引发 `KeyError`。如果同一链接对应的处理结果发生了变化，则引发 `Conflict`。
 
-`locate` 会在指定快照中核对命中片段。直接写入的记录会返回示例中的本地地址。对于[带类型的导入记录（英文）](../../integrations.md#ingest-typed-items-or-segments)，返回上游的定位信息，包括 `item_id`、`locator`、`path`，以及可用时的 `block` 和 `blob_id`。宿主应用可以据此打开已获授权的原件。内置的 `$.text` 表示事件顶层文本，`$.messages[1].content` 指向 `event.data` 内的第二条消息内容。自定义处理器也可以定义其他定位格式。
+`locate` 会在指定快照中核对命中片段。直接写入的记录会返回示例中的本地地址。对于[带类型的导入记录](../integrations.md#ingest-typed-items-or-segments)，返回上游的定位信息，包括 `item_id`、`locator`、`path`，以及可用时的 `block` 和 `blob_id`。宿主应用可以据此打开已获授权的原件。内置的 `$.text` 表示事件顶层文本，`$.messages[1].content` 指向 `event.data` 内的第二条消息内容。自定义处理器也可以定义其他定位格式。
 
 ## 检索策略 {#retrieval-pipeline}
 
@@ -100,7 +100,7 @@ RetrievalPipeline(recall="hybrid", ranking="default", candidates=None,
                   ranker=None, prefer_stages=())
 ```
 
-从 `timem` 导入 `RetrievalPipeline` 和 `RankedCandidate`。可为日志设置默认检索策略，也可以[为单次查询指定策略](./reading.md#ranking-options)。[检索预处理段落（英文）](../../retrieval-pipeline.md#prepared-passages)时，可在每次请求中传入策略。
+从 `timem` 导入 `RetrievalPipeline` 和 `RankedCandidate`。可为日志设置默认检索策略，也可以[为单次查询指定策略](./reading.md#ranking-options)。[检索预处理段落](../retrieval-pipeline.md#prepared-passages)时，可在每次请求中传入策略。
 
 | 字段 | 约定 |
 | --- | --- |
@@ -120,13 +120,13 @@ RetrievalPipeline(recall="hybrid", ranking="default", candidates=None,
 
 | 类型 | 约定 |
 | --- | --- |
-| [`Stream`（英文）](../../processors.md) | 将数据流名称和输入类型与规则、可选的处理器、读取策略及版本关联起来。 |
+| [`Stream`](../processors.md) | 将数据流名称和输入类型与规则、可选的处理器、读取策略及版本关联起来。 |
 | `Processor` | 接受 `(event, context)` 的可调用对象，返回一个 `Finding` 或由多个 `Finding` 组成的可迭代对象。返回空的可迭代对象时，会产生一个待处理片段。 |
-| [`Context`（英文）](../../processors.md#read-only-useful-context) | `default()` 执行内置处理逻辑。`history()` 和 `recall()` 依据数据流的读取策略返回较早的 `Hint`。 |
+| [`Context`](../processors.md#read-only-useful-context) | `default()` 执行内置处理逻辑。`history()` 和 `recall()` 依据数据流的读取策略返回较早的 `Hint`。 |
 | `Hint` | 只包含 `link`、`at`、`end`、`topic`、`text` 和 `status` 的精简视图。 |
-| [`Finding`（英文）](../../processors.md#cite-only-the-evidence-a-finding-uses) | 包含 `text` 和可选的 `topic`、`locator`、`points`、`status`、`citations`、`span`。`span` 用一对以秒为单位的偏移量表示起止位置，从来源的开始时间算起。 |
-| [`Recognizer`（英文）](../../media.md) | `Recognizer(version, run, requires=("content",))` 声明生成识别结果所需的输入。 |
-| [`Model`（英文）](../../models.md) | `Model(version, generate)` 调用 `generate(prompt, image_bytes_or_none)` 生成文本。 |
+| [`Finding`](../processors.md#cite-only-the-evidence-a-finding-uses) | 包含 `text` 和可选的 `topic`、`locator`、`points`、`status`、`citations`、`span`。`span` 用一对以秒为单位的偏移量表示起止位置，从来源的开始时间算起。 |
+| [`Recognizer`](../media.md) | `Recognizer(version, run, requires=("content",))` 声明生成识别结果所需的输入。 |
+| [`Model`](../models.md) | `Model(version, generate)` 调用 `generate(prompt, image_bytes_or_none)` 生成文本。 |
 
 `Finding.citations=None` 会引用本次处理器调用读取的所有链接。如需引用其中一部分，请从已读链接中选出所需项，组成元组传入。传入 `()` 表示不引用任何链接。此设置只影响证据展示。所有读取仍受权限控制，并纳入依赖跟踪。
 

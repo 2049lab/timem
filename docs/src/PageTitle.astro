@@ -1,0 +1,148 @@
+---
+import { Icon } from '@astrojs/starlight/components'
+import { repo } from '../navigation.mjs'
+
+const { entry, pagination: { prev, next }, lang } = Astro.locals.starlightRoute
+const { title, description } = entry.data
+const zh = (lang || Astro.currentLocale || '').startsWith('zh')
+const labels = zh
+  ? { copy: '复制本页', done: '已复制', failed: '复制失败', prev: '上一页', next: '下一页' }
+  : { copy: 'Copy page', done: 'Copied', failed: 'Copy failed', prev: 'Previous page', next: 'Next page' }
+
+// prepare.mjs resolves page links, but keeps images relative to the generated source file.
+const page = new URL(Astro.url.pathname, Astro.site ?? Astro.url)
+const media = repo.replace('github.com', 'raw.githubusercontent.com') + '/main/docs/media/'
+const body = (entry.body ?? '').split(/(^```[^\n]*\n[\s\S]*?^```$)/gm).map((part, i) =>
+  i % 2 ? part : part
+    .replace(/^(#{1,6} .+?) +\{#[^}\n]+\}$/gm, '$1')
+    .replace(/\]\((?:\.\.\/)+media\//g, '](' + media)
+    .replace(/\]\(([\/#][^\s)]*)\)/g, (_, href) => '](' + new URL(href, page).href + ')')
+).join('').trim()
+const markdown = ['# ' + title, description, body].filter(Boolean).join('\n\n')
+---
+
+<div class="page-title">
+  <div class="page-title-header">
+    <h1 id="_top" data-pagefind-weight="10">{title}</h1>
+    <div class="docs-nav print:hidden">
+      <button type="button" class="copy-page-action" data-content={markdown}
+        data-done={labels.done} data-failed={labels.failed}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g>
+            <rect width="14" height="14" x="8" y="8" rx="2" />
+            <path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />
+          </g>
+          <path class="check" d="m4 12 5 5L20 6" />
+        </svg>
+        <span aria-live="polite">{labels.copy}</span>
+      </button>
+      <div class="nav-buttons">
+        {prev && <a href={prev.href} rel="prev" aria-label={labels.prev} title={prev.label}><Icon name="left-arrow" /></a>}
+        {next && <a href={next.href} rel="next" aria-label={labels.next} title={next.label}><Icon name="right-arrow" /></a>}
+      </div>
+    </div>
+  </div>
+  {description && <p class="page-description">{description}</p>}
+</div>
+
+<script>
+  // The theme writes an English label on every toggle, including in other locales.
+  if (document.documentElement.lang === 'zh-CN') {
+    document.addEventListener('click', ({ target }) => {
+      if (!(target instanceof Element)) return
+      const toggle = target.closest('starlight-theme-black-select button')
+      const dark = document.documentElement.dataset.theme === 'dark'
+      toggle?.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题')
+    })
+  }
+  document.addEventListener('click', async ({ target }) => {
+    const button = target instanceof Element && target.closest<HTMLButtonElement>('.copy-page-action')
+    if (!button || !button.dataset.content || button.dataset.state) return
+    const label = button.querySelector('span')!
+    const original = label.textContent
+    button.dataset.state = 'pending'
+    try {
+      await navigator.clipboard.writeText(button.dataset.content)
+      button.dataset.state = 'done'
+      label.textContent = button.dataset.done!
+    } catch {
+      button.dataset.state = 'failed'
+      label.textContent = button.dataset.failed!
+    }
+    setTimeout(() => {
+      delete button.dataset.state
+      label.textContent = original
+    }, 1800)
+  })
+</script>
+
+<style>
+  .page-title, .page-title-header, .docs-nav, .nav-buttons {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .page-title { flex-direction: column; }
+  .page-title-header { justify-content: space-between; align-items: flex-start; }
+  h1 {
+    margin: 0;
+    color: var(--foreground);
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+    font-weight: 600;
+    letter-spacing: var(--tracking-tight);
+    scroll-margin: 5rem;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .page-description {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 1rem;
+    line-height: 1.75rem;
+    text-wrap: balance;
+  }
+  .docs-nav { flex: none; align-items: center; }
+  .nav-buttons { margin-inline-start: auto; }
+  button, a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    width: 2rem;
+    border: 0;
+    border-radius: calc(var(--radius) * 0.8);
+    color: var(--secondary-foreground);
+    background: var(--secondary);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  button {
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+    width: auto;
+    min-width: 7.5em;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  :is(button, a):hover { background: var(--accent); color: var(--accent-foreground); }
+  :is(button, a):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .check, [data-state="done"] g { opacity: 0; }
+  [data-state="done"] .check { opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, a { transition: background-color 150ms ease; }
+    g, .check { transition: opacity 120ms ease; }
+  }
+  @media (min-width: 768px) {
+    .page-description { max-width: 80%; }
+  }
+  @media (max-width: 640px) {
+    .page-title-header { flex-direction: column; }
+    .docs-nav { width: 100%; }
+    .page-description { font-size: 1.05rem; }
+    button, a { height: 2.5rem; }
+    a { width: 2.5rem; }
+  }
+</style>

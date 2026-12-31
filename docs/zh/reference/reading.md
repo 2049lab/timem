@@ -2,7 +2,7 @@
 description: 在 timem-core 0.9.0 中读取指定版本、检索可见片段，并按时间顺序组织证据。
 ---
 
-# 查询与回放
+# 查询与回放 {#reading-memory}
 
 读取指定版本用 `get`，核对修订历史用 `versions`，逐条查找匹配片段用 `search`。需要分组查看时，`recall` 为一次提问收集证据，`memories` 分别返回每段记忆的历史，`timeline` 则按时间范围列出经历。
 
@@ -45,7 +45,7 @@ with Memory(user="ops") as journal:
 - **检索和分组读取**时，每份来源只取截止时间前（含该时点）已获知的最新版本。如果最新版本是删除记录，或新版所记录的事件还没结束，整份来源都会隐藏，也不会回退到旧版本。
 - **按时间范围筛选**时，只要 `Segment.interval` 与查询范围重叠就算匹配，端点相接也算。即使只查一段长记录中的短片段，也要等整份记录对应的事件结束后才能看到它。
 
-[追溯引用](./types.md#trace-and-locate)时，请保持 `as_of` 和用户不变。历史回放的细节见[重建快照（英文）](../../snapshots.md)。
+[追溯引用](./types.md#trace-and-locate)时，请保持 `as_of` 和用户不变。历史回放的细节见[重建快照](../snapshots.md)。
 
 ## get、versions 和 content {#get-versions-and-content}
 

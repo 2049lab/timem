@@ -4,7 +4,7 @@ description: Choose a TiMem guide for ingestion, custom processors, media recogn
 
 # Guides
 
-For a first run, [replay a correction in memory](../start/quickstart.md). To connect an existing system, [sync an ordered feed to SQLite](./production.md) and verify the journal after a restart.
+For a first run, [connect three records into a memory](../start/quickstart.md). To connect an existing system, [sync an ordered feed to SQLite](./production.md) and verify the journal after a restart.
 
 ## Write and process records
 

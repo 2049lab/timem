@@ -1,12 +1,12 @@
 ---
-description: Replay a delayed latency report in TiMem, query snapshots before and after a correction, and verify the exact source revisions.
+description: Connect a recording, a screenshot and a CI log in TiMem. Find a report with no matching keyword and trace the failure to the original transcript.
 ---
 
 # Quickstart
 
-The report for a gateway’s 12:00 UTC measurement arrived at 12:05. At 14:00 the monitoring system corrected the p95 latency from 920 ms to 92 ms. Which value was visible one second before the correction?
+A recording says the checkout test failed. The next day’s CI log says the payment callback check passed. The two records share no distinctive words. What could connect them?
 
-In five minutes you’ll replay three snapshots and check the original report behind each result. The example runs in memory with no model or API key.
+Add a screenshot caption that mentions both the checkout test and the payment callback. Run this example in memory, with no model, API key or media files. The application supplies the transcript and caption.
 
 ## Install TiMem
 
@@ -18,56 +18,73 @@ python3 -m venv .venv
 python -m pip install timem-core==0.9.0
 ```
 
-## Replay the correction
+## Run the example {#run}
 
-Save this as `replay.py`. Both versions describe the same measurement, so `update` takes the reference returned by `add` and keeps the original `at`. A new measurement would get its own `source`.
+Save this as `checkout.py`. Start with a recording, an unrelated reminder and the next day’s log. Query once, then add the first day’s screenshot. No input has a topic label.
 
 ```python
 from timem import Memory
 
 with Memory() as m:
-    first = m.add(
-        "Gateway p95 latency: 920 ms",
-        source="gateway-p95-1200",
-        at="2026-05-07T12:00:00Z",
-        observed_at="2026-05-07T12:05:00Z",
+    audio = m.add(
+        stream="audio", source="run.wav",
+        at="2026-05-07T09:00:00Z", end="2026-05-07T09:00:20Z",
+        data={"chunks": [
+            {"start": 0, "end": 10, "text": "Checkout smoke test started."},
+            {"start": 10, "end": 20, "text": "Checkout smoke test failed."},
+        ]},
     )
-    m.update(
-        first,
-        text="Gateway p95 latency: 92 ms",
-        observed_at="2026-05-07T14:00:00Z",
+    m.add("Publish the SDK docs.", at="2026-05-07T09:03:00Z")
+    log = m.add(
+        "Payment callback check now passes (HTTP 200).",
+        stream="activity", source="ci.log", at="2026-05-08T09:00:00Z",
     )
+    before, = m.memories("checkout")
+    print("Before:", [ref.source for ref in before.sources])
 
-    for utc in ("12:04:59Z", "13:59:59Z", "14:00:00Z"):
-        cutoff = f"2026-05-07T{utc}"
-        hits = m.search("latency", as_of=cutoff)
-        if not hits:
-            print(utc, "no report")
-            continue
-        original = m.get(hits[0].ref, as_of=cutoff)
-        print(utc, f"v{original.ref.version}", original.text)
+    screen = m.add(
+        stream="image", source="ci.png", at="2026-05-07T09:05:00Z",
+        data={"caption": "Checkout smoke test failed. Payment callback returned HTTP 403."},
+    )
+    history, = m.memories("checkout")
+    print("After:", [ref.source for ref in history.sources])
+    print("Episodes:", [episode.phase for episode in history.episodes])
+
+    failed = history.episodes[0].segments[1]
+    print("Evidence:", failed.locator, failed.text)
+    assert history.sources == (audio, screen, log)
+    assert history.current.segments[0].ref == log
+    assert m.get(failed.ref).data["chunks"][failed.part]["text"] == failed.text
+    assert {s.ref for s in m.search("checkout")} == {audio, screen}
+    assert m.recall("checkout").sources == history.sources
 ```
 
 ```sh
-python replay.py
+python checkout.py
 ```
 
 ```text
-12:04:59Z no report
-13:59:59Z v1 Gateway p95 latency: 920 ms
-14:00:00Z v2 Gateway p95 latency: 92 ms
+Before: ['run.wav']
+After: ['run.wav', 'ci.png', 'ci.log']
+Episodes: ['started', 'changed']
+Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.
 ```
 
-## Check the result
+## Why did the log appear?
 
-The first column is the query cutoff. The version and text come from `get`, which opens the exact revision identified by the search hit. Pass the same `as_of` to both calls.
+The caption supplies two clues. “Checkout smoke test” matches the recording and “Payment callback” matches the log. TiMem processes the evidence in event order. The failure on May 7 and the callback check on May 8 become two episodes of one history. The reminder to publish documentation stays separate despite arriving minutes later.
 
-| Parameter | What it controls |
+| Call | What it returns here |
 | --- | --- |
-| `at` | When the event happened. Both versions refer to noon. |
-| `observed_at` | When this version became known. The report was unavailable until 12:05. The correction arrived at 14:00. |
-| `as_of` | What the reader could see **up to and including** this instant. One second changes the result from v1 to v2. |
+| `search("checkout")` | Three matching segments from the recording and screenshot. |
+| `memories("checkout")` | A two-day history that includes the log, even though the log never says checkout. |
+| `recall("checkout")` | Evidence selected for this question, drawn from the same three sources. |
+| `get(failed.ref)` | The original audio record. Its second transcript entry covers seconds 10–20. |
 
-To filter by **event time**, change the calls to `m.search("latency", end=cutoff)` and `m.get(hits[0].ref)`. All three queries return v2. Omitting `as_of` selects the current snapshot, and the noon measurement falls before all three `end` values.
+The grouping rules marked the second episode as `changed`. The log confirms that the payment callback passed its check. Verifying the whole checkout flow still requires an end-to-end test.
 
-For events with a duration, see [Event time and observation time](../concepts/time.md). To inspect all versions of a source, use [`versions`](../reference/reading.md#get-versions-and-content).
+## Next steps
+
+- [Memory model](../concepts/memory.md) connects segments, episodes and memories.
+- [Design principles](../concepts/design.md) explains why a shared history and a shared occurrence need separate decisions.
+- [Sync a data feed](../guides/production.md) moves the example into a persistent SQLite file.

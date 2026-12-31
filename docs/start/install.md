@@ -70,4 +70,4 @@ If SQLite reports `no such table: json_each`, use a Python build linked to SQLit
 
 ## Open an existing journal
 
-Back up the SQLite file before switching versions. If TiMem reports an incompatible format, [replay the original revisions in a new database](../releasing.md#replay-an-older-journal). `rebuild=True` reprocesses records in a compatible database. It cannot migrate the file format.
+Back up the SQLite file before switching versions. TiMem 0.9.0 can open 0.8.0 journals directly. If TiMem reports an incompatible format, [replay the original revisions in a new database](../releasing.md#replay-an-older-journal). `rebuild=True` reprocesses records in a compatible database. It cannot migrate the file format.

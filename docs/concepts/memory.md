@@ -4,13 +4,21 @@ description: Follow an input from a versioned source to a searchable segment, an
 
 # From sources to memories
 
-An RX17 build check produces a recording with two transcript entries. The next run produces a text report. TiMem can show these as **one memory with two episodes** and still point to the exact ten seconds that contain the first result.
+A **stream** organizes inputs. A **history** organizes events by subject. One stream can cover many subjects and a single subject can span many streams.
 
-<ModelDiagram mode="memory" />
+| Object | Interface | Meaning |
+| --- | --- | --- |
+| `Stream` | `Memory(streams=...)` | A named input with a format, processor and read policy. |
+| `Event` | `get(ref)` | One version of a source in a stream, including its time and original data. |
+| `Segment` | `search()` | A searchable unit with one direct source. |
+| `Episode` | `timeline()` | Related segments of a single occurrence, possibly across streams. |
+| `Story` | `memories()` | An evolving history with the latest supported state. |
 
-## Choose what can be corrected
+In the diagram A through F label six events in time order. Brackets give the segment number. A, C and D come from three streams and form one episode. E and F describe the next day’s rerun. B belongs to a different subject. [Run the example](streams.md) to compare streams, episodes and stored histories.
 
-A **stream** selects how TiMem interprets an input. In this example the built-in `audio` stream reads an existing transcript, and `notes` handles plain text. A **source** identifies one input within a user's stream. Give it a stable ID if you need to retry or correct it.
+## How a source produces multiple segments {#choose-what-can-be-corrected}
+
+A recording can contain multiple utterances. Here the built-in `audio` stream reads an existing transcript, and `notes` handles plain text. A **source** identifies one input within a user's stream. Give it a stable ID if you need to retry or correct it.
 
 `add()` returns a `Ref(user, stream, source, version)` for a specific revision. An identical retry with the same source returns the current reference. To correct the report, pass the current reference to `update()`. For another run, use a new source even if the result repeats.
 

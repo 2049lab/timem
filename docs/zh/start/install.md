@@ -2,15 +2,15 @@
 description: 在独立的 Python 环境安装 timem-core 0.9.0，检查 SQLite 的 JSON 支持，验证决策优先的检索策略。
 ---
 
-# 安装
+# 安装 {#installation}
 
 安装包名是 **`timem-core`**，Python 导入名是 **`timem`**。另一个同名的[性能分析工具 `timem`](https://pypi.org/project/timem/) 使用相同的导入路径。混装可能覆盖文件。如果已经混装，请新建虚拟环境。
 
-## 安装 0.9.0
+## 安装 0.9.0 {#install-090}
 
 [快速上手](quickstart.md)使用 [timem-core 0.9.0](https://pypi.org/project/timem-core/0.9.0/)。请使用 Python 3.9 及以上版本，并确保 Python 加载的 SQLite 支持 JSON 函数。基础包运行时无需安装第三方依赖。
 
-### macOS 和 Linux
+### macOS 和 Linux {#macos-and-linux}
 
 ```sh
 python3 -m venv .venv
@@ -18,7 +18,7 @@ python3 -m venv .venv
 python -m pip install timem-core==0.9.0
 ```
 
-### Windows PowerShell
+### Windows PowerShell {#windows-powershell}
 
 ```powershell
 py -3 -m venv .venv
@@ -68,6 +68,6 @@ python -I check_timem.py
 
 如果报错 `no such table: json_each`，请换用带有 SQLite JSON 支持的 Python，再重新创建虚拟环境。Python 实际加载的 SQLite 库可能与命令行的 `sqlite3` 版本不同。
 
-## 打开已有日志
+## 打开已有日志 {#open-an-existing-journal}
 
-切换版本前，先备份 SQLite 文件。如果 TiMem 提示格式不兼容，请[在新数据库中按顺序回放原始记录及其修订](../../releasing.md#replay-an-older-journal)（英文）。`rebuild=True` 只能在格式兼容的数据库中重新处理记录，无法迁移文件格式。
+升级前先备份 SQLite 文件。0.9.0 可以直接读写 0.8.0 创建的日志。如果 TiMem 提示格式不兼容，请[在新数据库中按顺序回放原始记录及其修订](../releasing.md#replay-an-older-journal)。`rebuild=True` 只能在格式兼容的数据库中重新处理记录，无法迁移文件格式。

@@ -12,7 +12,12 @@ The [development experiment](../experiments.md) compares rules alone with links 
 
 Pair F1 accounts for missed and incorrect links. The five snapshots contain 128 target pairs within episodes and 512 across days. A pair can count in multiple snapshots.
 
-<EvalFigure />
+| Pair F1 | Rules only | With model |
+| --- | ---: | ---: |
+| Episode | 69.52% | 93.13% |
+| Cross-day | 61.62% | 95.21% |
+
+See the [grouping results](../experiments.md#does-the-system-keep-two-moments-separate) for counts of correct and false links.
 
 The model helped recover **487 of 512** cross-day pairs, up from **228** with rules alone. It also introduced **24 false links**, up from zero. The developers used this journal to tune grouping. Results on new journals may differ.
 

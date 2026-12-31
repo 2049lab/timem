@@ -2,7 +2,7 @@
 description: 在 timem-core 0.9.0 中打开日志、管理本地版本并按顺序导入变更。
 ---
 
-# 写入与修订
+# 写入与修订 {#journal-writes}
 
 在 `timem-core` 0.9.0 中，`(user, stream, source)` 唯一标识一份来源。[`Ref`](./types.md#identity) 还包含本地版本号 `version`。请保存每次写入返回的引用，更正时需要传入当前版本的引用。
 
@@ -17,18 +17,18 @@ Memory(path=":memory:", *, user=None, streams=(), rebuild=False,
 | --- | --- |
 | `path` | 字符串或 `pathlib.Path`。默认创建临时 SQLite 日志。要在关闭后重新打开，请指定文件路径。 |
 | `user` | 将实例绑定到一个用户。未绑定的实例默认使用 `"default"`，也可在调用时指定 `user_id`。 |
-| `streams` | 由 [`Stream` 定义（英文）](../../processors.md)组成的可迭代对象，流名必须唯一。内置输入格式无需配置。 |
+| `streams` | 由 [`Stream` 定义](../processors.md)组成的可迭代对象，流名必须唯一。内置输入格式无需配置。 |
 | `rebuild` | 按传入的策略为指定用户重新计算派生数据。处理器可能再次运行。 |
-| `similarity` | 可选的[查询评分函数（英文）](../../processors.md#score-visible-passages-at-query-time)，供 `recall` 和带查询条件的 `memories` 使用。 |
-| `recognizers` | 从识别结果名称到 [`Recognizer` 实例（英文）](../../media.md)的映射。 |
+| `similarity` | 可选的[查询评分函数](../processors.md#score-visible-passages-at-query-time)，供 `recall` 和带查询条件的 `memories` 使用。 |
+| `recognizers` | 从识别结果名称到 [`Recognizer` 实例](../media.md)的映射。 |
 | `pipeline` | `search` 和 `recall` 默认使用的 [`RetrievalPipeline`](./types.md#retrieval-pipeline)。可在单次调用时替换。 |
-| `model` | 可选的 [`Model`（英文）](../../models.md)，用于在写入时解读内容和生成图注。 |
+| `model` | 可选的 [`Model`](../models.md)，用于在写入时解读内容和生成图注。 |
 
 使用 `with Memory(...) as journal` 管理实例，或手动调用 `journal.close()`。内存日志关闭后，数据随即丢失。每个线程应使用独立的实例。
 
 `Ref` 不能用来切换用户。如果实例未绑定用户，同一用户的每次操作都应传入相同且已通过身份验证的 `user_id`。在已绑定的实例上指定其他用户，或传入属于其他用户的 `Ref`，都会引发 `PermissionError`。宿主应用负责身份验证和数据库访问控制。
 
-重新打开文件时，应沿用相同的数据流策略和模型版本。配置不一致会引发 `Conflict`。如果只需查看先前保存的判断结果，数据流策略一致时可以省略模型。要更换处理器，请递增 `Stream.version`，并在重新打开时显式设置 `rebuild=True`。详见[变更策略（英文）](../../processors.md#change-a-policy)。
+重新打开文件时，应沿用相同的数据流策略和模型版本。配置不一致会引发 `Conflict`。如果只需查看先前保存的判断结果，数据流策略一致时可以省略模型。要更换处理器，请递增 `Stream.version`，并在重新打开时显式设置 `rebuild=True`。详见[变更策略](../processors.md#change-a-policy)。
 
 ## 导入和导出配置 {#configuration}
 
@@ -64,7 +64,7 @@ add(text="", *, messages=None, user_id=None, stream=None, source=None,
 | `stream`、`source` | 指定数据流或稳定的来源标识。省略 `source` 时，每次调用都会生成新的标识。 |
 | `at`、`end` | 事件的起止时间。首次写入时，`at` 默认为 `observed_at`，`end` 默认为 `at`。 |
 | `observed_at` | 获知该版本的时间，默认为当前时间。 |
-| `topic`、`data` | 分别为可选的分组标签和键为字符串的 JSON 对象。参见[内置输入格式（英文）](../../processors.md#built-in-input-shapes)。 |
+| `topic`、`data` | 分别为可选的分组标签和键为字符串的 JSON 对象。参见[内置输入格式](../processors.md#built-in-input-shapes)。 |
 | `uri`、`content` | `uri` 由宿主应用解析，TiMem 不会访问该地址。`content` 中的原始字节随版本保存。两者可以同时提供。 |
 | `want` | 识别结果名称组成的可迭代对象，例如 `("transcript",)`。空元组表示采用数据流的默认设置。 |
 
@@ -136,7 +136,7 @@ with Memory(user="ops") as journal:
 
 重试同一修订时内容不同、补交此前未导入的旧修订，或尝试用上游变更覆盖本地编辑，都会引发 `Conflict`。删除时需要显式发送删除记录。仅从导入列表中省略一条记录不会删除它。
 
-导入[带类型的条目或片段（英文）](../../integrations.md#ingest-typed-items-or-segments)时，在调用中传入的 `revision` 和 `observed_at` 会覆盖上游元数据。`blobs` 将已获授权的二进制对象 ID 映射到供处理器使用的字节。一条输入可能生成多条变更。返回列表按顺序为每条标准化后的变更提供一个 `Ref`。
+导入[带类型的条目或片段](../integrations.md#ingest-typed-items-or-segments)时，在调用中传入的 `revision` 和 `observed_at` 会覆盖上游元数据。`blobs` 将已获授权的二进制对象 ID 映射到供处理器使用的字节。一条输入可能生成多条变更。返回列表按顺序为每条标准化后的变更提供一个 `Ref`。
 
 每页数据在同一事务中提交。提交成功后再推进上游游标。处理器失败时，日志写入会回滚，外部操作已经产生的影响仍会保留。请控制每页的数据量，确保内存足够。
 

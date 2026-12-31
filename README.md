@@ -11,64 +11,79 @@
 
 <p align="center">
   <a href="https://2049lab.github.io/timem/">Documentation</a> &nbsp;·&nbsp;
-  <a href="https://2049lab.github.io/timem/start/quickstart.html">Quickstart</a> &nbsp;·&nbsp;
+  <a href="https://2049lab.github.io/timem/start/quickstart/">Quickstart</a> &nbsp;·&nbsp;
   <a href="https://2049lab.github.io/timem/zh/">中文文档</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/blob/main/docs/media/timem.mp4">Watch in 40s</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/timem/tree/main/examples">Examples</a> &nbsp;·&nbsp;
-  <a href="https://2049lab.github.io/timem/benchmarks.html">Benchmarks</a> &nbsp;·&nbsp;
-  <a href="https://2049lab.github.io/timem/integrations.html">App integration</a> &nbsp;·&nbsp;
-  <a href="https://2049lab.github.io/timem/architecture.html">Architecture</a>
+  <a href="https://2049lab.github.io/timem/benchmarks/">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="https://2049lab.github.io/timem/integrations/">App integration</a> &nbsp;·&nbsp;
+  <a href="https://2049lab.github.io/timem/architecture/">Architecture</a>
 </p>
 
 # TiMem · Multimodal Temporal Memory
 
-A message records a plan. A photo shows the first attempt. A diary entry a week later records the breakthrough. **TiMem builds a memory as those pieces arrive.** It keeps the original evidence and can show how the account changed after a late upload or correction.
+**TiMem connects observations across time and across sources.** It groups related segments into episodes and links episodes into an evolving memory. Read the history as a whole or follow a passage back to the exact message, frame or seconds of audio.
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
-[Five-minute example](https://2049lab.github.io/timem/retrieval-pipeline.html) · Teach TiMem to tell a decision from a suggestion, compare the results and share the settings.
+[Explore the memory model](https://2049lab.github.io/timem/) · [Features](https://2049lab.github.io/timem/features/) · [Design principles](https://2049lab.github.io/timem/concepts/design/)
 
 ## Try it
 
-```sh
-pip install timem-core
-```
+A test recording mentions checkout. The next day’s CI log only mentions a payment callback. A screenshot caption connects the two. The application supplies the transcript and caption in this example.
 
-Journals created with 0.8.0 can keep their current SQLite file. If TiMem reports
-an incompatible older format, [replay the sources in a fresh database](https://2049lab.github.io/timem/releasing.html#replay-an-older-journal).
+```sh
+python -m pip install timem-core
+```
 
 ```python
 from timem import Memory
 
 with Memory() as m:
-    m.add(["Meet at Cedar Park for a riding lesson?"], at="2025-05-03T09:00:00Z")
-    m.add("Buy milk on the way home.", at="2025-05-03T09:05:00Z")
-    m.add(stream="image", at="2025-05-03T09:25:00Z",
-          data={"caption": "Riding lesson at Cedar Park. Holding the saddle."})
-    m.add("First solo riding lesson at Cedar Park!", at="2025-05-10T17:00:00Z")
+    audio = m.add(
+        stream="audio", source="run.wav",
+        at="2026-05-07T09:00:00Z", end="2026-05-07T09:00:20Z",
+        data={"chunks": [
+            {"start": 0, "end": 10, "text": "Checkout smoke test started."},
+            {"start": 10, "end": 20, "text": "Checkout smoke test failed."},
+        ]},
+    )
+    log = m.add(
+        "Payment callback check now passes (HTTP 200).",
+        stream="activity", source="ci.log", at="2026-05-08T09:00:00Z",
+    )
+    before, = m.memories("checkout")
+    print("Before:", [ref.source for ref in before.sources])
 
-    ride = m.memories("Cedar Park")[0]
-    print(ride.overview)
-    assert [e.phase for e in ride.episodes] == ["started", "changed"]
-    assert len(ride.sources) == 3
-    assert m.get(ride.sources[1]).data["caption"].endswith("Holding the saddle.")
+    screen = m.add(
+        stream="image", source="ci.png", at="2026-05-07T09:05:00Z",
+        data={"caption": "Checkout smoke test failed. Payment callback returned HTTP 403."},
+    )
+    history, = m.memories("checkout")
+    print("After:", [ref.source for ref in history.sources])
+    print("Episodes:", [episode.phase for episode in history.episodes])
+
+    failed = history.episodes[0].segments[1]
+    print("Evidence:", failed.locator, failed.text)
+    assert history.sources == (audio, screen, log)
 ```
 
 ```text
-May 03  09:00   chat  ─┐
-        09:05   note   │    Buy milk                 separate memory
-        09:25   photo ─┴──  Riding lesson            started
-                              │
-May 10  17:00   diary ─────  First solo ride          changed
+Before: ['run.wav']
+After: ['run.wav', 'ci.png', 'ci.log']
+Episodes: ['started', 'changed']
+Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.
 ```
 
-The caption came from the caller. TiMem linked the three accounts using shared phrases and timing. The shopping reminder stayed separate. [Try a late photo and a corrected distance](https://github.com/2049lab/timem/blob/main/examples/evolution.py) or [read a real label with local OCR](https://github.com/2049lab/timem/blob/main/examples/local_ocr.py).
+The screenshot links the failure to the callback check. The check passed on May 8. An end-to-end test would still be needed to confirm the whole checkout flow recovered. [Run the Quickstart](https://2049lab.github.io/timem/start/quickstart/) to compare a text search with the full history.
 
-Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://2049lab.github.io/timem/start/install.html)
+TiMem 0.9.0 opens 0.8.0 journals directly. For incompatible older formats, [replay the sources in a fresh database](https://2049lab.github.io/timem/releasing/#replay-an-older-journal).
 
-TiMem also includes an [offline reader for possible goals](https://2049lab.github.io/timem/directions.html). Replay a journal across different dates to see an attempt, a stated intention and a subsequent pause with each source attached. The [pursuit reader](https://2049lab.github.io/timem/pursuits.html) follows a question as methods change. It reads new evidence independently, then compares it with prior attempts and counterexamples. The [period reader](https://2049lab.github.io/timem/reflection.html) offers a second view of the same evidence.
+Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. A shared `Memory()` also accepts `user_id=` on each call. The host authenticates users. Python 3.9+ and SQLite with JSON functions are required. Install [timem-core](https://pypi.org/project/timem-core/) in a fresh environment because the unrelated [timem profiler](https://pypi.org/project/timem/) uses the same import. [Installation guide](https://2049lab.github.io/timem/start/install/)
 
-[Evidence discovery](https://2049lab.github.io/timem/discovery.html) ranks recurring terms, changes and one-off intentions before a reader sees any text. It works offline and returns references within a character budget.
+TiMem also includes an [offline reader for possible goals](https://2049lab.github.io/timem/directions/). Replay a journal across different dates to see an attempt, a stated intention and a subsequent pause with each source attached. The [pursuit reader](https://2049lab.github.io/timem/pursuits/) follows a question as methods change. It reads new evidence independently, then compares it with prior attempts and counterexamples. The [period reader](https://2049lab.github.io/timem/reflection/) offers a second view of the same evidence.
+
+[Evidence discovery](https://2049lab.github.io/timem/discovery/) ranks recurring terms, changes and one-off intentions before a reader sees any text. It works offline and returns references within a character budget.
 
 ## What did the team decide?
 
@@ -90,11 +105,11 @@ with Memory(streams=[chat]) as m:
 ```
 
 For a configurable version, run [coding_memory.py](https://github.com/2049lab/timem/blob/main/examples/coding_memory.py) with the installed package.
-[Change the rules, replay an earlier date and export JSON](https://2049lab.github.io/timem/retrieval-pipeline.html).
+[Change the rules, replay an earlier date and export JSON](https://2049lab.github.io/timem/retrieval-pipeline/).
 
 ## Ask a question and check the evidence
 
-A single [recall](https://2049lab.github.io/timem/reader.html) returns a dated overview and the excerpts behind it. A source can match even when the answer falls outside a short excerpt.
+A single [recall](https://2049lab.github.io/timem/reader/) returns a dated overview and the excerpts behind it. A source can match even when the answer falls outside a short excerpt.
 
 ```python
 from timem import Memory
@@ -122,7 +137,7 @@ def record(model_dir, jpeg):
         return m.memories()
 ```
 
-[Run a local model](https://2049lab.github.io/timem/models.html) · [Add speech recognition](https://2049lab.github.io/timem/speech.html) · [Compare models and rules](https://2049lab.github.io/timem/model-evaluation.html)
+[Run a local model](https://2049lab.github.io/timem/models/) · [Add speech recognition](https://2049lab.github.io/timem/speech/) · [Compare models and rules](https://2049lab.github.io/timem/model-evaluation/)
 
 ## What gets remembered?
 
@@ -134,22 +149,22 @@ def record(model_dir, jpeg):
 | New evidence arrives | A new observation can mark a change. A correction revises the old observation. A tentative reading stays visible while `memory.current` points to the last supported episode. |
 | Someone asks | `m.memories("Cedar Park")` opens the stored histories. `m.recall(question)` picks passages across them for one question. Both accept `as_of=`. |
 
-**What runs locally?** PCM WAV levels and quiet intervals, image grids, frame differences and motion windows. Install `timem-core[image]` for common image formats or FFmpeg for video sampling. Reuse supplied transcripts, captions, speaker labels and timestamps. Register a [recognizer](https://2049lab.github.io/timem/media.html) for ASR, OCR or semantic interpretation. An unmet request stays pending. URIs are never fetched.
+**What runs locally?** PCM WAV levels and quiet intervals, image grids, frame differences and motion windows. Install `timem-core[image]` for common image formats or FFmpeg for video sampling. Reuse supplied transcripts, captions, speaker labels and timestamps. Register a [recognizer](https://2049lab.github.io/timem/media/) for ASR, OCR or semantic interpretation. An unmet request stays pending. URIs are never fetched.
 
-**How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. Clues from separate records can connect a new observation to a memory when only one history fits. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://2049lab.github.io/timem/processors.html) or a [local similarity scorer](https://2049lab.github.io/timem/bge.html). Overviews quote the evidence.
+**How are links chosen?** The default uses text overlap, identifiers, time, processor citations and structured readings. For instance, a later reading for the same subject, measurement and unit can change its recorded value. Clues from separate records can connect a new observation to a memory when only one history fits. A location alone can be misleading. Paraphrases, pronouns and people with the same name are hard cases. A host can supply [observations](https://2049lab.github.io/timem/processors/) or a [local similarity scorer](https://2049lab.github.io/timem/bge/). Overviews quote the evidence.
 
-**How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://2049lab.github.io/timem/architecture.html)
+**How does a question travel back?** TiMem ranks words and character pairs with BM25, samples older matches at widening intervals and follows up to two steps of shared cues or citations. A strong lead can reopen a turning point from the stored history. Only actual processor reads can become citations. [Follow a renamed permit](https://github.com/2049lab/timem/blob/main/examples/untagged.py) · [Storage and ranking](https://2049lab.github.io/timem/architecture/)
 
 ## Already have timestamped observations?
 
 Pass a page of authorized items or segments to `m.ingest(page)`. TiMem can
 reuse existing transcripts, image descriptions and video shots. The
-[import guide](https://2049lab.github.io/timem/integrations.html)
+[import guide](https://2049lab.github.io/timem/integrations/)
 covers eight input types. [Run the example](https://github.com/2049lab/timem/blob/main/examples/observations.py)
 to see how a late shipping label connects a note to an unnumbered receipt,
 and how a correction separates them again.
 
-For curated documents, [knowledge pages](https://2049lab.github.io/timem/knowledge.html) keep each source
+For curated documents, [knowledge pages](https://2049lab.github.io/timem/knowledge/) keep each source
 version accessible through `m.knowledge()`. Aliases and backlinks help readers
 navigate a collection. Personal activity keeps its own evidence.
 
@@ -241,7 +256,7 @@ with Memory(streams=streams) as m:
     assert m.search(stream="review")[0].text == "Wait"
 ```
 
-Use `ctx.history()` for chronological reads and `ctx.recall()` for ranked reads. Both share one time window, allowlist and hint budget. Only events ending **before** the current input starts can contribute. [Read policies and examples](https://2049lab.github.io/timem/processors.html)
+Use `ctx.history()` for chronological reads and `ctx.recall()` for ranked reads. Both share one time window, allowlist and hint budget. Only events ending **before** the current input starts can contribute. [Read policies and examples](https://2049lab.github.io/timem/processors/)
 
 ## From a story to a single turn
 
@@ -278,7 +293,7 @@ These stages come from message boundaries, punctuation and prefix rules. You can
 
 ## What we measured
 
-**Recognition made raw media searchable.** On 48 COCO photos, local Qwen3-VL-2B captions put the right image in the top five for **156 of 192** human descriptions. Whisper tiny put the right clip in the top five for **68 of 73** LibriSpeech quotes. With measurements alone both scored zero. [Photo protocol](https://2049lab.github.io/timem/visual.html) · [Speech protocol](https://2049lab.github.io/timem/speech.html)
+**Recognition made raw media searchable.** On 48 COCO photos, local Qwen3-VL-2B captions put the right image in the top five for **156 of 192** human descriptions. Whisper tiny put the right clip in the top five for **68 of 73** LibriSpeech quotes. With measurements alone both scored zero. [Photo protocol](https://2049lab.github.io/timem/visual/) · [Speech protocol](https://2049lab.github.io/timem/speech/)
 
 **How much does memory contribute?** Each replay compared two SDK revisions on the same evidence.
 The linked protocols identify the versions tested. For text generation the reader and write-time model used
@@ -286,27 +301,27 @@ DeepSeek. The answer prompt stayed fixed and the SDK’s write instructions chan
 
 | Task | Earlier run | Later run |
 | --- | ---: | ---: |
-| [EgoLifeQA](https://2049lab.github.io/timem/egolife.html) · all 500 questions, supplied captions and speech | 224/500 | 225/500 |
-| [Real video](https://2049lab.github.io/timem/realworld.html) · recover both tracks in five results, common recording URI | 2/125 | 19/125 |
-| [Photo and next-day note](https://2049lab.github.io/timem/revisit.html) · pair F1 | 35.29% | 76.74% |
-| [Synthetic journal](https://2049lab.github.io/timem/grouping-study.html) · episode / cross-day pair F1 | 88.14% / 84.55% | 93.13% / 95.21% |
-| [2,400 hourly reports](https://2049lab.github.io/timem/retention.html) · states quoted in the overview | 1/4 | 4/4 |
+| [EgoLifeQA](https://2049lab.github.io/timem/egolife/) · all 500 questions, supplied captions and speech | 224/500 | 225/500 |
+| [Real video](https://2049lab.github.io/timem/realworld/) · recover both tracks in five results, common recording URI | 2/125 | 19/125 |
+| [Photo and next-day note](https://2049lab.github.io/timem/revisit/) · pair F1 | 35.29% | 76.74% |
+| [Synthetic journal](https://2049lab.github.io/timem/grouping-study/) · episode / cross-day pair F1 | 88.14% / 84.55% | 93.13% / 95.21% |
+| [2,400 hourly reports](https://2049lab.github.io/timem/retention/) · states quoted in the overview | 1/4 | 4/4 |
 
 Fewer false photo links came with more missed pairs. On video, a nearest-frame
 baseline still had higher episode F1. The longer report overview costs more
-characters. [See all controls, failures and protocols](https://2049lab.github.io/timem/experiments.html).
+characters. [See all controls, failures and protocols](https://2049lab.github.io/timem/experiments/).
 
 ### Earlier results with local rules
 
 | Check | TiMem 0.5.0 with local defaults |
 | --- | --- |
-| [Episode formation](https://2049lab.github.io/timem/grouping-study.html) · synthetic development journal | Pair F1 **68.22%** versus 42.86% in 0.4.0. More correct links and more false links. |
-| [Cross-day continuity](https://2049lab.github.io/timem/grouping-study.html) · same journal | 231 of 512 expected pairs, no extra pairs. **45.12% recall** leaves many histories split. |
-| [Sensor replay](https://2049lab.github.io/timem/hapt.html) · UCI HAPT test split | A delayed sensor changed 16 of 19 trials. All 19 reproduced their earlier view. Transition F1 was 57.92% with both sensors and 59.81% with gyroscope alone. |
-| [Event to session](https://2049lab.github.io/timem/events.html) · LoCoMo | 612/666 annotated sessions found within five turns using supplied captions. Session precision was 34.71%. |
-| [All evidence within ten results](https://2049lab.github.io/timem/public.html) | LongMemEval-S sessions **92.13%**. LoCoMo sessions **85.87%**, individual turns **60.72%**. All three matched 0.4.0. |
+| [Episode formation](https://2049lab.github.io/timem/grouping-study/) · synthetic development journal | Pair F1 **68.22%** versus 42.86% in 0.4.0. More correct links and more false links. |
+| [Cross-day continuity](https://2049lab.github.io/timem/grouping-study/) · same journal | 231 of 512 expected pairs, no extra pairs. **45.12% recall** leaves many histories split. |
+| [Sensor replay](https://2049lab.github.io/timem/hapt/) · UCI HAPT test split | A delayed sensor changed 16 of 19 trials. All 19 reproduced their earlier view. Transition F1 was 57.92% with both sensors and 59.81% with gyroscope alone. |
+| [Event to session](https://2049lab.github.io/timem/events/) · LoCoMo | 612/666 annotated sessions found within five turns using supplied captions. Session precision was 34.71%. |
+| [All evidence within ten results](https://2049lab.github.io/timem/public/) | LongMemEval-S sessions **92.13%**. LoCoMo sessions **85.87%**, individual turns **60.72%**. All three matched 0.4.0. |
 
-These checks measure different tasks. The public retrieval runs score source IDs. The event and sensor protocols are custom evaluations. None scores generated answers. [Reproduction commands and limitations](https://2049lab.github.io/timem/benchmarks.html)
+These checks measure different tasks. The public retrieval runs score source IDs. The event and sensor protocols are custom evaluations. None scores generated answers. [Reproduction commands and limitations](https://2049lab.github.io/timem/benchmarks/)
 
 ## API at a glance
 
@@ -317,7 +332,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.locate(hit)` | Resolve visible evidence to its original item, block, message, timecode or blob ID. |
 | `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
 | `m.search("wind")` | Prefer literal matches. Multi-term questions can fall back to ranked direct hits. Use `literal=True` to require the substring. |
-| `m.search(query, pipeline=...)` · `m.recall(query, reranker=...)` | [Order matches](https://2049lab.github.io/timem/retrieval-pipeline.html) by date, stage or a Python score before applying the page limit. |
+| `m.search(query, pipeline=...)` · `m.recall(query, reranker=...)` | [Order matches](https://2049lab.github.io/timem/retrieval-pipeline/) by date, stage or a Python score before applying the page limit. |
 | `m.timeline()` | Browse episodes in event order. |
 | `m.visualize()` | Return a private, offline HTML snapshot in Chinese. It contains readable evidence. Later deletions do not revoke exported copies. |
 | `m.memories(query)` | Read evolving histories with their current episode and evidence. The query is optional. |
@@ -328,13 +343,13 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
 | `Memory.from_config(settings)` · `m.to_config()` | Load or export processing rules and retrieval preferences separately from the journal. |
 
-All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping segment intervals in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Replaying an older database](https://2049lab.github.io/timem/releasing.html#replay-an-older-journal)
+All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping segment intervals in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Replaying an older database](https://2049lab.github.io/timem/releasing/#replay-an-older-journal)
 
 ## Before connecting an app
 
 The journal lives in a local, unencrypted SQLite database. Deletion keeps earlier revisions. Only run trusted processors. Most historical reads reuse saved segments, while backdated observations and policy changes can require replay with the current code. Store expensive recognition outputs as timestamped revisions.
 
-[App integration](https://2049lab.github.io/timem/integrations.html) · [Architecture](https://2049lab.github.io/timem/architecture.html) · [Contributing and releases](https://2049lab.github.io/timem/releasing.html)
+[App integration](https://2049lab.github.io/timem/integrations/) · [Architecture](https://2049lab.github.io/timem/architecture/) · [Contributing and releases](https://2049lab.github.io/timem/releasing/)
 
 ## Development
 
@@ -358,6 +373,6 @@ ruff format --check src examples tests benchmarks tools/film
 PYTHONPATH=src python benchmarks/evolution.py
 ```
 
-[CI](https://github.com/2049lab/timem/blob/main/.github/workflows/ci.yml) runs additional benchmarks and checks the installed wheel. If you change packaging, [test the wheel in a separate environment](https://2049lab.github.io/timem/releasing.html#test-the-installed-wheel). In your PR, include the commands you ran and any checks you skipped.
+[CI](https://github.com/2049lab/timem/blob/main/.github/workflows/ci.yml) runs additional benchmarks and checks the installed wheel. If you change packaging, [test the wheel in a separate environment](https://2049lab.github.io/timem/releasing/#test-the-installed-wheel). In your PR, include the commands you ran and any checks you skipped.
 
 [MIT license](https://github.com/2049lab/timem/blob/main/LICENSE)

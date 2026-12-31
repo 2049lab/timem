@@ -7,16 +7,21 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-DOCS = Path(__file__).resolve().parents[1]
+DOCS = Path(__file__).resolve().parent
 # One expected stdout per Python fence. Silent examples check their own assertions.
 EXAMPLES = {
+    "index.md": ("RX17 build now passes.\n",),
     "start/install.md": ("0.9.0 ready\n",),
     "start/quickstart.md": (
-        "12:04:59Z no report\n"
-        "13:59:59Z v1 Gateway p95 latency: 920 ms\n"
-        "14:00:00Z v2 Gateway p95 latency: 92 ms\n",
+        "Before: ['run.wav']\n"
+        "After: ['run.wav', 'ci.png', 'ci.log']\n"
+        "Episodes: ['started', 'changed']\n"
+        "Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.\n",
     ),
     "guides/production.md": ("[1, 2]\n",),
+    "concepts/streams.md": (
+        "2026-05-07 started RX17 Hold <- ci, chat\n2026-05-08 changed RX17 Ready <- ci\n",
+    ),
     "concepts/memory.md": ("",),
     "concepts/time.md": ("",),
     "concepts/retrieval.md": ("",),

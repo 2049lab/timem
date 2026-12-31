@@ -12,4 +12,5 @@ dist/
 *.sqlite*
 .env*
 docs/node_modules/
-docs/.vitepress/cache/
+docs/.astro/
+docs/src/content/docs/
