@@ -4,7 +4,7 @@ const start = ['Get started', '开始使用', [
   ['start/quickstart', 'Quickstart', '快速开始'],
   ['start/install', 'Installation', '安装与版本'],
   ['features', 'Features', '核心能力'],
-  ['start/choose', 'When to use TiMem', '适用场景']
+  ['start/choose', 'Use cases', '适用场景']
 ]]
 const concepts = ['Concepts', '核心概念', [
   ['concepts/streams', 'Streams and dependencies', '数据流与依赖'],

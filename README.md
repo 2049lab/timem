@@ -22,7 +22,7 @@
 
 # TiMem · Multimodal Temporal Memory
 
-**TiMem is a local Python framework for multimodal, temporal memory.** It connects partial observations into episodes and links episodes about the same subject into a history. An application can read the latest state, follow its evolution and trace results back to their sources.
+**TiMem is a local Python framework for multimodal, temporal memory.** It organizes [personal context](https://2049lab.github.io/timem/#personal-context) across conversations, documents, audio and images. A personal assistant can resume work across sessions, a timeline can show overlapping activities, and both can trace results back to the same source records.
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 

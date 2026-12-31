@@ -22,11 +22,19 @@ TiMem organizes [streams](concepts/streams.md) by source and memories by experie
 
 ## Use cases {#use-cases}
 
-| Application | What TiMem provides |
+### Personal context {#personal-context}
+
+**A person's life unfolds on many time scales at once.** An action takes seconds, a project can last months, and a relationship can span years. Understanding someone's circumstances today often means connecting experiences across these time scales.
+
+TiMem connects conversations, documents, audio and images that describe the same experience. An application can [retrieve different context for each task](start/choose.md#personal-context) from the same history, within the scope the user authorized.
+
+| Application | Context for the task |
 | --- | --- |
-| Personal assistants | Retrieve progress across sessions and distinguish the current state from earlier records. |
-| Personal timelines and work reviews | Connect related records across apps and preserve the time and source of each change. |
-| Multimodal retrieval | Use timecodes to match speech, frames and sensor readings from the same moment. |
+| Personal assistants | Prior commitments, subsequent changes and the most recently confirmed plans. |
+| AI agents | Previous attempts at the same task across sessions, their outcomes and the latest progress. |
+| Personal timelines | Activities that overlapped during a period, where each began and how it continued. |
+| Work reviews | The path from an initial idea to its first test, with source material from each stage. |
+| Multimodal retrieval | The timecode of a spoken phrase, the frames at that moment and synchronized sensor readings. |
 
 ## Limitations {#limitations}
 

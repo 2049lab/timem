@@ -1,20 +1,25 @@
 ---
-description: Decide whether TiMem fits your application. Check what historical reads require and how local SQLite storage, access control and withdrawal work.
+description: TiMem can draw context from a person's history to resume a task across sessions, revisit an experience or trace how something changed.
 ---
 
-# When to use TiMem
+# Use cases {#when-to-use-timem}
 
-Use TiMem to follow a subject across time and across sources. Write messages, transcripts, logs and measurements as they happen. Open the history as a whole, or follow a result back to one message or a few seconds of audio.
+## Personal context {#personal-context}
 
-## What do you need to retrieve?
+**A record can predate the task that makes it relevant.** A personal assistant might use a discussion to pick up unfinished work. Months later, a participant might revisit the same discussion to understand the reasons behind a choice.
 
-| Requirement | Starting point |
+On write, separate records by user and organize [streams](../concepts/streams.md) by source. Keep the original content, timestamps and provenance so details remain available. On read, let the current task determine which episodes, time range and evidence to retrieve.
+
+## Choose an API by task {#what-do-you-need-to-retrieve}
+
+| Task | Starting point |
 | --- | --- |
+| Resume work across sessions | Use [`memories`](../reference/reading.md#memories) to inspect related episodes and the latest state supported by evidence. |
+| Build a personal timeline | Use [`timeline`](../reference/reading.md#timeline) to retrieve episodes within a time range, keeping their source references. |
+| Prepare context for an assistant | Use [`recall`](../reference/reading.md#recall) to retrieve passages and source references. Set `budget` to limit the overview length in characters. |
 | See what was known at an earlier time | Record `observed_at` for each version and [query with `as_of`](../concepts/time.md). |
 | Verify a result against its source | Keep the hit’s `ref` and the query cutoff. [Open that revision](../reference/reading.md#get-versions-and-content) with `get`. |
 | Change result order for one query | [Apply a ranking policy to a search or recall](../concepts/retrieval.md#rank-results). |
-| Follow related events across logs, messages and transcripts | Use [`memories`](../concepts/memory.md) to inspect episodes and the latest supported state. |
-| Collect cited excerpts for a question | Use [`recall`](../reader.md) and resolve its passage references before presenting an answer. |
 
 If your application already manages authorized revisions and only needs to search the current passages, consider [`PassageIndex`](../integrations.md#search-already-prepared-passages). It works without a second journal. Use `Memory` for historical views.
 

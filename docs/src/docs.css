@@ -2,6 +2,9 @@
 :root[data-theme='light'] .site-title img {filter:brightness(0)}
 .sl-markdown-content :is(h2,h3,h4,p,li) {overflow-wrap:anywhere}
 .sl-markdown-content :is(p,li):lang(zh-CN) {line-height:1.85}
+.sl-markdown-content:lang(zh-CN):has(h3#personal-context) table :is(th,td):first-child {
+  white-space: nowrap;
+}
 /* Keep the diagram labels together as an image. Captions remain selectable. */
 .model svg[role="img"], .model svg[role="img"] text {
   -webkit-user-select: none;

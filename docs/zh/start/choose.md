@@ -1,24 +1,29 @@
 ---
-description: 判断 TiMem 是否适合你的应用，了解历史查询需要的数据、本地 SQLite 存储限制，以及应用在权限撤回时需要做的处理。
+description: 如果应用需要跨会话延续一项任务、回看一段经历，或追溯一件事的变化，TiMem 可以从个人历史中找回相关上下文。
 ---
 
-# 何时使用 TiMem {#when-to-use-timem}
+# 适用场景 {#when-to-use-timem}
 
-当你想追踪一件事在不同时间、不同来源里怎样发展，可以用 TiMem。把聊天、转写、日志和测量值按各自的时间写入。应用既能取出整段经历，也能从其中一条结论回到具体消息或录音片段。
+## 个人上下文 {#personal-context}
 
-## 按检索需求选择接口 {#what-do-you-need-to-retrieve}
+**一条记录产生时，未来需要它的任务往往还没有出现。** 今天，个人助手可以根据一段讨论继续先前的工作。几个月后，参与者可以回到同一段讨论，核对当初的判断依据。
 
-| 需求 | 从哪里开始 |
+写入时，按用户区分记录，按来源组织[数据流](../concepts/streams.md)，保留原文、时间和出处。读取时，再根据当前任务选择相关的经历、时间范围和证据。
+
+## 按任务选择接口 {#what-do-you-need-to-retrieve}
+
+| 任务 | 从哪里开始 |
 | --- | --- |
+| 跨会话继续一项工作 | 用 [`memories`](../reference/reading.md#memories) 找到相关经历和最近一次有证据支持的状态。 |
+| 生成个人时间线 | 用 [`timeline`](../reference/reading.md#timeline) 按时间范围读取经历，保留每次经历的来源引用。 |
+| 为助手准备当前任务的上下文 | 用 [`recall`](../reference/reading.md#recall) 找回相关片段和来源引用，用 `budget` 限制概览的字符数。 |
 | 查询过去某一时刻已经收到的记录 | 为每个版本记录 `observed_at`，用 [`as_of` 查询](../concepts/time.md)。 |
 | 核对搜索结果对应的原文 | 保留命中结果的 `ref` 和查询截止时间，用 [`get` 读取指定版本](../reference/reading.md#get-versions-and-content)。 |
 | 为不同查询设置不同的排序规则 | [调整搜索和召回的排序](../concepts/retrieval.md#rank-results)。 |
-| 从日志、消息和转写中追踪同一事件的进展 | 用 [`memories`](../concepts/memory.md) 查看相关经历和最近一次有证据支持的状态。 |
-| 为问题查找可引用的摘录 | 用 [`recall`](../reader.md) 收集片段，展示答案前按引用核对原文。 |
 
 如果应用已自行管理版本和权限，只需要在当前可见的段落中搜索，可以用 [`PassageIndex`](../integrations.md#search-already-prepared-passages)，无需再维护一份日志。需要回看历史时，使用 `Memory`。
 
-## 应用需要负责什么 {#what-the-application-must-provide}
+## 应用的职责 {#what-the-application-must-provide}
 
 ### 保留历史 {#historical-accuracy}
 
