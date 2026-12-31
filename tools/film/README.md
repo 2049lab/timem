@@ -2,9 +2,9 @@
 
 ## TiMem logo
 
-The TiMem wordmark combines the titanium tile (`Ti`, atomic number `22`) with `Mem`. Use the complete wordmark on [light](../../src/timem/brand/logo.png) or [dark](../../src/timem/brand/logo-dark.png) backgrounds. The [tile alone](../../src/timem/brand/icon.png) is the icon for square spaces such as browser tabs.
+The TiMem wordmark combines the titanium tile (`Ti`, atomic number `22`) with `Mem`. Use the complete wordmark on [light](../../docs/public/logo.png) or [dark](../../docs/public/logo-dark.png) backgrounds. The [tile alone](../../docs/public/icon.png) is the icon for square spaces such as browser tabs.
 
-Edit `tile()` and `wordmark()` in [render.py](render.py). Run the renderer to regenerate the README header and the PNGs in [the shared artwork directory](../../src/timem/brand/). The documentation site serves these files directly. The offline viewer embeds the light version and the icon from the Python package.
+Edit `tile()` and `wordmark()` in [render.py](render.py). Run the renderer to regenerate the README header and the PNGs in [the shared artwork directory](../../docs/public/). The documentation site serves these files directly.
 
 ## Rendering
 

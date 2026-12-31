@@ -4,8 +4,6 @@ import starlight from '@astrojs/starlight'
 import black from 'starlight-theme-black'
 import { sidebar, base, repo } from './navigation.mjs'
 
-const brand = '../src/timem/brand'
-
 // Use the same public section IDs in both languages.
 function sectionIds() {
   return tree => {
@@ -53,9 +51,6 @@ const docsTheme = {
 export default defineConfig({
   site: 'https://2049lab.github.io',
   base,
-  publicDir: brand,
-  // Starlight imports logos through Vite even when the same PNGs are public.
-  vite: { server: { fs: { allow: ['.', brand] } } },
   trailingSlash: 'always',
   devToolbar: { enabled: false },
   markdown: { processor: unified({ remarkPlugins: [sectionIds] }) },
@@ -63,8 +58,8 @@ export default defineConfig({
     starlight({
       title: 'TiMem',
       logo: {
-        light: brand + '/logo.png',
-        dark: brand + '/logo-dark.png',
+        light: './public/logo.png',
+        dark: './public/logo-dark.png',
         replacesTitle: true
       },
       favicon: '/icon.png',

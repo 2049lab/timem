@@ -15,11 +15,10 @@ Chat messages, test results and notes arrive independently. The release stream n
 
 ## Run all four streams {#run}
 
-[Install TiMem](../start/install.md), save this as `release.py` and run `python release.py` in a writable directory. The script uses an in-memory database. All times are UTC.
+[Install TiMem](../start/install.md), save this as `release.py` and run `python release.py` in your terminal. The script uses an in-memory database. All times are UTC.
 
 ```python
 from datetime import timedelta
-from pathlib import Path
 
 from timem import Finding, Memory, Stream
 
@@ -54,7 +53,9 @@ with Memory(streams=[Stream("tests"), release]) as m:
         evidence = m.trace(result)[1:]
         print(result.at.date(), result.text, [s.ref.stream for s in evidence])
 
-    Path("timeline.html").write_text(m.visualize(), encoding="utf-8")
+    day, = m.timeline(start="2026-05-08T00:00:00Z")
+    assert [s.ref.stream for s in day.segments] == ["tests", "release"]
+    assert day.segments[-1].basis == (day.segments[0].link,)
 ```
 
 ```text
@@ -78,8 +79,8 @@ TiMem tracks the time range the processor queried. Even when a query returns not
 
 The ten-minute window applies only to a single check. [Memory grouping](memory.md#how-grouping-works) can still connect the two days of records.
 
-## Inspect the timeline {#timeline}
+## Query episodes by time {#timeline}
 
-Open `timeline.html` locally and select the second day’s check. Its citations contain only that day’s test result. The first day’s records appear in the same history.
+Without filters, [`timeline()`](../reference/reading.md#timeline) returns three episodes in time order. Each release check belongs to a separate episode, and the documentation update forms a third.
 
-The HTML exported by [`visualize()`](../reference/reading.md#visualize) contains readable text. Later edits to the database leave the exported file unchanged.
+With `start="2026-05-08T00:00:00Z"`, only the second day's episode remains. It contains two segments, the test result and the release check. The check's `basis` points only to that day's test. The time filter applies to this query alone. `memories("App release")` still returns both checks in one history.

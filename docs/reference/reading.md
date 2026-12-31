@@ -120,14 +120,6 @@ timeline(*, user_id=None, start=None, end=None, topic=None, stream=None,
 
 Selects the most recent `limit` matching **segments**, then groups them into episodes, oldest first. The episode count can be lower than `limit`. A custom `gap` changes how the selected evidence is grouped for display. Stored histories stay intact. No matches return `[]`.
 
-## visualize
-
-```text
-visualize(*, user_id=None, as_of=None, limit=500) -> str
-```
-
-Returns a self-contained HTML snapshot of recent visible evidence. The caller decides where to save or display it. Treat the HTML as private journal data.
-
 ## Errors
 
 | Exception | Typical cause |

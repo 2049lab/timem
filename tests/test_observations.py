@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from timem import Change, Conflict, Finding, Memory, Recognizer, Stream
-from timem.viewer import build
 
 T = datetime(2025, 4, 2, tzinfo=timezone.utc)
 H = timedelta(hours=1)
@@ -267,9 +266,12 @@ def test_explicit_authorized_blobs_reuse_recognizers_and_never_fetch_urls():
                 "url",
             )
         )
-        assert len([s for s in m.search() if s.status == "pending"]) == 1
-        assert "example.invalid" not in m.visualize()
-        assert {n["source"] for n in build(m)["nodes"]} == {"item", "known", "twin", "url"}
+        hits = m.search()
+        (pending,) = [s for s in hits if s.status == "pending"]
+        assert m.locate(pending)["item_id"] == "url"
+        assert "example.invalid" not in pending.text
+        assert {m.locate(s)["item_id"] for s in hits} == {"item", "known", "twin", "url"}
+        assert calls == [b"new"]
 
 
 def test_foreign_users_and_incomplete_or_unsupported_inputs_fail_atomically():

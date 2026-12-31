@@ -11,7 +11,7 @@ const refs = []
 const errors = new Set()
 // Match the generated image bytes, independent of Astro's asset hashes.
 const brand = ['logo.png', 'logo-dark.png', 'icon.png'].map(name => {
-  const original = readFileSync('../src/timem/brand/' + name)
+  const original = readFileSync('public/' + name)
   if (!original.equals(readFileSync('dist/' + name))) errors.add('Stale public artwork: ' + name)
   return { name, original }
 })

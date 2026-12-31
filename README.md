@@ -134,18 +134,6 @@ For curated documents, [knowledge pages](https://2049lab.github.io/timem/knowled
 version accessible through `m.knowledge()`. Aliases and backlinks help readers
 navigate a collection. Personal activity keeps its own evidence.
 
-## Follow a week on the timeline
-
-Run `PYTHONPATH=src python examples/timeline.py week.html` from the checkout on Linux or macOS.
-Open the file locally and select **首次独骑** (first solo ride). The photo shows
-the rider's seat being released. The recording says nobody helped during the ride.
-The motion log supplies the distance. Select **关联图** to revisit earlier practice.
-
-Each lane takes its name from a stream. The [example](https://github.com/2049lab/timem/blob/main/examples/timeline.py)
-adds **骑行进展** (cycling progress) with a processor that reads four allowed
-streams when a practice ends. Solid arrows point from evidence to the result
-that cites it. Dashed lines connect records grouped into a shared history.
-
 ## What happened at second 115?
 
 Two utterances come from one recording. A frame from the other track shows the result.
@@ -299,8 +287,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
 | `m.search("wind")` | Prefer literal matches. Multi-term questions can fall back to ranked direct hits. Use `literal=True` to require the substring. |
 | `m.search(query, pipeline=...)` · `m.recall(query, reranker=...)` | [Order matches](https://2049lab.github.io/timem/retrieval-pipeline/) by date, stage or a Python score before applying the page limit. |
-| `m.timeline()` | Browse episodes in event order. |
-| `m.visualize()` | Return a private, offline HTML snapshot in Chinese. It contains readable evidence. Later deletions do not revoke exported copies. |
+| `m.timeline()` | Read episodes in event order. |
 | `m.memories(query)` | Read evolving histories with their current episode and evidence. The query is optional. |
 | `m.content(ref)` | Open the exact bytes supplied with this revision. |
 | `m.recall(query, budget=...)` | Read an overview with episodes and sources. Omit the query for recent history and older landmarks. |

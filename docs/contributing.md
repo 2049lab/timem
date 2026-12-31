@@ -29,7 +29,7 @@ npm run dev --prefix docs
 
 Open the printed URL under `/timem/`. Each page is Markdown. Keep links relative to the source file. For every new page, add the matching Chinese page under `docs/zh/` and update [navigation](https://github.com/2049lab/timem/blob/main/docs/navigation.mjs). Keep the same routes, navigation order, heading levels, examples, figures and section IDs in both languages. Switching languages should keep the reader in the same section. Keep benchmarks tied to the code and data that produced them.
 
-The header, browser icon and offline viewer share the [TiMem artwork](https://github.com/2049lab/timem/blob/main/tools/film/README.md#timem-logo). Regenerate the assets from the same source as the README and film.
+The header and browser icon share the [TiMem artwork](https://github.com/2049lab/timem/blob/main/tools/film/README.md#timem-logo). Regenerate the assets from the same source as the README and film.
 
 Before opening a pull request, run the link check and test the selected standalone examples against the released package in a fresh Python 3.11 environment.
 

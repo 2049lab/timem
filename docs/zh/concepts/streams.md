@@ -15,11 +15,10 @@ description: 一条数据流可以读取其他流中较早的记录，生成自�
 
 ## 运行四条数据流 {#run}
 
-[安装 TiMem](../start/install.md)，将代码保存为 `release.py`，在可写目录下运行 `python release.py`。脚本使用内存数据库，时间均为 UTC。
+[安装 TiMem](../start/install.md)，将代码保存为 `release.py`，在终端运行 `python release.py`。脚本使用内存数据库，时间均为 UTC。
 
 ```python
 from datetime import timedelta
-from pathlib import Path
 
 from timem import Finding, Memory, Stream
 
@@ -54,7 +53,9 @@ with Memory(streams=[Stream("tests"), release]) as m:
         evidence = m.trace(result)[1:]
         print(result.at.date(), result.text, [s.ref.stream for s in evidence])
 
-    Path("timeline.html").write_text(m.visualize(), encoding="utf-8")
+    day, = m.timeline(start="2026-05-08T00:00:00Z")
+    assert [s.ref.stream for s in day.segments] == ["tests", "release"]
+    assert day.segments[-1].basis == (day.segments[0].link,)
 ```
 
 ```text
@@ -78,8 +79,8 @@ TiMem 会记住处理器查询过的时间范围。即使查询结果为空，�
 
 十分钟的限制只影响单次检查。[记忆归组](memory.md#how-grouping-works)仍然可以把两天的记录联系起来。
 
-## 查看时间线 {#timeline}
+## 按时间范围查询经历 {#timeline}
 
-在本地打开 `timeline.html`。选中第二天的检查结果，可以看到它只引用了当天的测试记录。第一天的记录显示在同一段历史中。
+不加筛选条件时，[`timeline()`](../reference/reading.md#timeline) 按时间顺序返回三次经历。两次发布检查各占一次，文档更新单独占一次。
 
-[`visualize()`](../reference/reading.md#visualize) 导出的 HTML 包含可直接阅读的文本。后续修改数据库时，已导出的文件不会更新。
+指定 `start="2026-05-08T00:00:00Z"` 后，只返回第二天的一次经历。它包含测试结果和发布检查两个片段。检查的 `basis` 只指向当天的测试结果。这个时间范围只影响本次查询，`memories("App release")` 仍会返回包含两次检查的完整发布历史。

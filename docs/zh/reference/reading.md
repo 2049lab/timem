@@ -120,14 +120,6 @@ timeline(*, user_id=None, start=None, end=None, topic=None, stream=None,
 
 先选出符合条件的最近 `limit` 个**片段**，再将它们按经历分组，从早到晚依次返回。经历数可能少于 `limit`。自定义 `gap` 只改变这次展示时的分组方式，已保存的历史保持不变。没有匹配时返回 `[]`。
 
-## visualize {#visualize}
-
-```text
-visualize(*, user_id=None, as_of=None, limit=500) -> str
-```
-
-返回一份可独立打开的 HTML 快照，展示最近可见的证据。调用方决定在何处保存或展示。HTML 包含私人日志内容，请按与原日志相同的要求保管。
-
 ## 异常 {#errors}
 
 | 异常 | 常见原因 |

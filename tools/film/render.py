@@ -12,7 +12,7 @@ import skia
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "docs/media"
-BRAND = ROOT / "src/timem/brand"
+BRAND = ROOT / "docs/public"
 CACHE = ROOT / "build/film"
 CACHE.mkdir(exist_ok=True, parents=True)
 ART.mkdir(exist_ok=True, parents=True)
@@ -249,7 +249,7 @@ def save(draw, path, w=1600, h=500, scale=1.5):
 
 
 def save_brand():
-    """Export the same Ti tile and lettering for the site and the offline viewer."""
+    """Export the same Ti tile and lettering for the documentation site."""
     BRAND.mkdir(exist_ok=True)
     save(lambda c: tile(c, 0, 0, 96), BRAND / "icon.png", 96, 96, scale=1)
     for name, color in [("logo", 0x111724), ("logo-dark", WHITE)]:

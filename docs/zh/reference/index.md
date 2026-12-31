@@ -29,7 +29,6 @@ python -m pip install "timem-core==0.9.0"
 | 浏览一段时间内的经历 | [`timeline`](./reading.md#timeline) | `list[Episode]` |
 | 追踪引用或定位原文 | [`trace`、`locate`](./types.md#trace-and-locate) | `list[Segment]` 或 `dict` |
 | 查询整理过的文档 | [`knowledge`](../knowledge.md) | `list[KnowledgePage]` |
-| 生成供个人查看的 HTML 快照 | [`visualize`](./reading.md#visualize) | `str` |
 
 要为单次查询调整检索策略，请参阅[排序选项](./reading.md#ranking-options)和 [`RetrievalPipeline` 的参数约定](./types.md#retrieval-pipeline)。
 

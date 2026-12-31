@@ -29,7 +29,6 @@ A **source** is the unit you can correct. A **segment** is a searchable piece of
 | Browse a time window | [`timeline`](./reading.md#timeline) | `list[Episode]` |
 | Follow citations or recover source coordinates | [`trace`, `locate`](./types.md#trace-and-locate) | `list[Segment]` or `dict` |
 | Look up curated documents | [`knowledge`](../knowledge.md) | `list[KnowledgePage]` |
-| Render a private HTML snapshot | [`visualize`](./reading.md#visualize) | `str` |
 
 For query-specific controls, see [ranking options](./reading.md#ranking-options) and the [`RetrievalPipeline` contract](./types.md#retrieval-pipeline).
 
