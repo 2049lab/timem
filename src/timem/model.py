@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Union
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Union
 
 if TYPE_CHECKING:
     from .context import Context
@@ -161,6 +161,33 @@ class Stream:
             or self.lookback < timedelta(0)
         ):
             raise ValueError("limit must be 0..64 and lookback must be nonnegative")
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, Any]) -> Stream:
+        """Load a named input and its ordered prefix rules, without executable hooks."""
+        if (
+            not isinstance(config, Mapping)
+            or "name" not in config
+            or set(config) - {"name", "kind", "rules", "version"}
+        ):
+            raise ValueError("Expected name and optional kind, rules and version")
+        rules = config.get("rules", ())
+        if not isinstance(rules, (list, tuple)) or any(
+            not isinstance(pair, (list, tuple)) or len(pair) != 2 for pair in rules
+        ):
+            raise ValueError("rules must contain [prefix, stage] pairs")
+        return cls(**config)
+
+    def to_config(self) -> dict[str, Any]:
+        """Export only settings supported by from_config."""
+        if self != Stream(self.name, self.kind, rules=self.rules, version=self.version):
+            raise ValueError("Only name, kind, rules and version can be exported")
+        fields: dict[str, Any] = {"name": self.name, "kind": self.kind}
+        if self.rules:
+            fields["rules"] = [list(pair) for pair in self.rules]
+        if self.version != "1":
+            fields["version"] = self.version
+        return fields
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,8 @@
 
 A stream names one line of material with its own format, cadence and interpretation. Choose a built-in kind, add literal stage rules, or supply a callable. Different streams can share a kind.
 
+To see how a stage affects the next query, [compare two rankings on the same messages](retrieval-pipeline.md).
+
 ```python
 from timem import Memory, Stream
 

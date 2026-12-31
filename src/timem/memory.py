@@ -34,6 +34,7 @@ from .model import (
     label,
     stamp,
 )
+from .search import Search
 
 _GAP = evolution.GAP
 
@@ -84,6 +85,7 @@ class Memory:
         similarity: retrieval.Similarity | None = None,
         recognizers: Mapping[str, media.Recognizer] | None = None,
         model: Model | None = None,
+        pipeline: retrieval.RetrievalPipeline | None = None,
     ):
         if storage.PROCESSING.get():
             raise RuntimeError(
@@ -91,6 +93,9 @@ class Memory:
             )
         if similarity is not None and not callable(similarity):
             raise TypeError("similarity must be a callable")
+        if pipeline is not None and not isinstance(pipeline, retrieval.RetrievalPipeline):
+            raise TypeError("Expected a RetrievalPipeline")
+        self._pipeline = pipeline if pipeline is not None else retrieval.RetrievalPipeline()
         self._similarity = similarity
         self._recognizers = dict(recognizers or {})
         self._model = model
@@ -113,6 +118,40 @@ class Memory:
         except BaseException:
             self._db.close()
             raise
+
+    @classmethod
+    def from_config(
+        cls,
+        config: Mapping[str, Any] | str,
+        path: str | Path = ":memory:",
+        *,
+        user: str | None = None,
+        rebuild: bool = False,
+    ) -> Memory:
+        """Open a journal from a mapping or JSON string. Storage and user stay local."""
+        if isinstance(config, str):
+            config = json.loads(config, object_pairs_hook=retrieval._unique_fields)
+        if not isinstance(config, Mapping) or set(config) - {"streams", "pipeline"}:
+            raise ValueError("Expected a configuration with streams and/or pipeline")
+        streams = config.get("streams", ())
+        if not isinstance(streams, (list, tuple)):
+            raise ValueError("streams must be a list of stream definitions")
+        return cls(
+            path,
+            user=user,
+            rebuild=rebuild,
+            streams=[Stream.from_config(s) for s in streams],
+            pipeline=retrieval.RetrievalPipeline.from_config(config.get("pipeline", {})),
+        )
+
+    def to_config(self) -> dict[str, Any]:
+        """Return shareable rules and retrieval settings, excluding journal contents."""
+        if self._model is not None or self._recognizers or self._similarity is not None:
+            raise ValueError("Cannot export models, recognizers or similarity callbacks")
+        return {
+            "streams": [s.to_config() for s in self._streams.values()],
+            "pipeline": self._pipeline.to_config(),
+        }
 
     def _initialize(self, rebuild: bool) -> None:
         with self._transaction(write=True, initializing=True):
@@ -616,30 +655,45 @@ class Memory:
         ranked: bool = False,
         literal_only: bool = False,
         states: dict[Link, sqlite3.Row] | None = None,
+        pipeline: retrieval.RetrievalPipeline | None = None,
+        ranking: str | None = None,
+        reranker: retrieval.Reranker | None = None,
     ) -> tuple[list[Segment], bool]:
         _check_limit(limit)
         if not isinstance(query, str):
             raise TypeError("expected a text query")
+        order = Search(self._pipeline if pipeline is None else pipeline, ranking, reranker)
+        # Give a reranker a chance to change even a one-result page.
+        depth = min(1000, max(64, limit * 3)) if order.reorder else limit
         with self._snapshot(as_of) as (db, cutoff):
-            displaced = False
 
-            def group(rows: list[Segment]) -> None:
-                nonlocal displaced
+            def finish(rows: list[Segment], clipped: bool) -> tuple[list[Segment], bool]:
+                if order.reorder:
+                    clipped |= len(rows) > limit
+                    rows = order.order(query, rows)[:limit]
                 if states is not None and rows:
                     if any(x is not None for x in (start, end, stream, topic)):
                         states.update(evolution.subset(rows))
-                        return
+                        return rows, clipped
                     with self._view(db, cutoff) as index:
                         states.update(
                             (s.link, evolution.lookup(index, s, cutoff)) for s in rows
                         )
-                        if ranked and query:
-                            displaced = evolution.complete(
+                        # Completing a history after selection could reintroduce
+                        # an excluded item or displace a hit chosen by the caller.
+                        if (
+                            ranked
+                            and query
+                            and not order.reorder
+                            and order.pipeline.candidates is None
+                        ):
+                            clipped |= evolution.complete(
                                 db, index, rows, states, cutoff, limit, query
                             )
+                return rows, clipped
 
             where = "s.user=? AND s.finish<=?"
-            params = [self._user, cutoff]
+            params: list[Any] = [self._user, cutoff]
             if start is not None:
                 where += " AND s.clip_end>=?"
                 params.append(stamp(start))
@@ -652,34 +706,38 @@ class Memory:
             if stream is not None:
                 where += " AND s.stream=?"
                 params.append(label(stream))
+            if order.pipeline.candidates is not None:
+                where = order.restrict(db, query, where, params)
+                if not where:
+                    return [], False
             if not ranked:
                 literal = " AND instr(s.searchable,?)>0" if query else ""
                 sql = "SELECT s.* FROM segments s WHERE " + where + literal
                 sql += " ORDER BY s.finish DESC,s.stream DESC,s.source DESC,s.part DESC LIMIT ?"
                 args = [*params, query.casefold()] if query else params
-                result = [storage.segment(row) for row in db.execute(sql, (*args, limit))]
+                result = [storage.segment(row) for row in db.execute(sql, (*args, depth))]
                 if (
                     literal_only
                     or result
                     or not query
                     or (len(query.split()) < 2 and len(retrieval.tokens(query)) < 2)
                 ):
-                    group(result)
-                    return result, False
+                    return finish(result, False)
             rows, clipped = retrieval.rank(
                 db,
                 self._user,
                 query,
                 where,
                 params,
-                limit,
+                depth,
                 expand=ranked,
-                similarity=self._score if ranked and self._similarity is not None else None,
+                similarity=self._score
+                if ranked and self._similarity is not None and order.pipeline.recall == "hybrid"
+                else None,
                 historical=storage.is_historical(db),
+                routes=order.routes,
             )
-            result = [storage.segment(row) for row in rows]
-            group(result)
-            return result, clipped or displaced
+            return finish([storage.segment(row) for row in rows], clipped)
 
     def search(
         self,
@@ -693,11 +751,24 @@ class Memory:
         as_of: Time | None = None,
         limit: int = 20,
         literal: bool = False,
+        pipeline: retrieval.RetrievalPipeline | None = None,
+        ranking: str | None = None,
+        reranker: retrieval.Reranker | None = None,
     ) -> list[Segment]:
-        """Prefer literal hits. For a multi-term question, fall back to direct cue matches."""
+        """Prefer literal hits, then direct cues. Higher reranker scores come first."""
         self = self._scope(user_id)
         return self._select(
-            query, topic, stream, start, end, as_of, limit, literal_only=literal
+            query,
+            topic,
+            stream,
+            start,
+            end,
+            as_of,
+            limit,
+            literal_only=literal,
+            pipeline=pipeline,
+            ranking=ranking,
+            reranker=reranker,
         )[0]
 
     def knowledge(
@@ -737,7 +808,17 @@ class Memory:
         """Group the latest 'limit' matching segments, then return episodes oldest first."""
         self = self._scope(user_id)
         states: dict[Link, sqlite3.Row] = {}
-        segments, _ = self._select("", topic, stream, start, end, as_of, limit, states=states)
+        segments, _ = self._select(
+            "",
+            topic,
+            stream,
+            start,
+            end,
+            as_of,
+            limit,
+            states=states,
+            pipeline=retrieval.RetrievalPipeline(),
+        )
         return list(evolution.episodes(segments, states, gap))
 
     def memories(
@@ -793,6 +874,9 @@ class Memory:
         limit: int = 50,
         gap: timedelta = _GAP,
         budget: int | None = None,
+        pipeline: retrieval.RetrievalPipeline | None = None,
+        ranking: str | None = None,
+        reranker: retrieval.Reranker | None = None,
     ) -> Story:
         """Recall related evidence in time order, with a character-bounded overview."""
         self = self._scope(user_id)
@@ -800,7 +884,18 @@ class Memory:
             raise ValueError("budget must be a positive character count")
         states: dict[Link, sqlite3.Row] = {}
         rows, clipped = self._select(
-            query, topic, stream, start, end, as_of, limit, ranked=True, states=states
+            query,
+            topic,
+            stream,
+            start,
+            end,
+            as_of,
+            limit,
+            ranked=True,
+            states=states,
+            pipeline=pipeline,
+            ranking=ranking,
+            reranker=reranker,
         )
         overview, short, passages = retrieval.summarize(rows, query, budget or 2000)
         return Story(

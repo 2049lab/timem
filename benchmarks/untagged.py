@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import NamedTuple
 
 from timem import Memory, Ref
@@ -283,7 +284,15 @@ if __name__ == "__main__":
         "--details", action="store_true", help="include per-group results and errors"
     )
     cli.add_argument("--mlx", metavar="PATH", help="optional local MLX model for writes")
+    cli.add_argument(
+        "--compare",
+        type=Path,
+        metavar="JSON",
+        help="also score exported Memory settings on a fresh copy of the same journal",
+    )
     args = cli.parse_args()
+    if args.compare and (args.legacy or args.mlx):
+        cli.error("--compare uses the current SDK with no model")
     options = {}
     if args.mlx:
         from timem import Model
@@ -292,16 +301,14 @@ if __name__ == "__main__":
     legacy_sdk = "query" not in inspect.signature(Memory.recall).parameters
     if legacy_sdk != args.legacy:
         cli.error("use --legacy only with timem-core 0.2.0")
+    report = {"fixture": fingerprint()}
     with Memory(**options) as memory:
         ingest(memory)
         methods = ("legacy", "search", "keyword") if args.legacy else ("auto",)
-        print(
-            json.dumps(
-                {
-                    "fixture": fingerprint(),
-                    **{method: evaluate(memory, method, args.details) for method in methods},
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        for method in methods:
+            report[method] = evaluate(memory, method, args.details)
+    if args.compare:
+        with Memory.from_config(args.compare.read_text(encoding="utf-8")) as configured:
+            ingest(configured)
+            report["configured"] = evaluate(configured, details=args.details)
+    print(json.dumps(report, indent=2, ensure_ascii=False))

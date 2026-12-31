@@ -1,11 +1,25 @@
 """Protect the pre-run fixture and test the scorer separately from the retriever."""
 
+import json
 import runpy
+import sys
 from pathlib import Path
 
 from timem import Memory, Ref
 
-suite = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks" / "untagged.py"))
+SCRIPT = Path(__file__).resolve().parents[1] / "benchmarks" / "untagged.py"
+suite = runpy.run_path(str(SCRIPT))
+
+
+def test_compare_uses_the_same_fixture_and_scoring_for_both_runs(tmp_path, monkeypatch, capsys):
+    settings = tmp_path / "empty.json"
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--compare", str(settings), "--details"])
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    report = json.loads(capsys.readouterr().out)
+    assert report["fixture"] == suite["fingerprint"]()
+    assert report["auto"] == report["configured"]
+    assert report["configured"]["questions"] == 28 and "errors" in report["configured"]
 
 
 def test_fixture_is_frozen_and_has_no_hidden_hints():

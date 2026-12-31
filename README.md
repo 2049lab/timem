@@ -24,7 +24,7 @@ A message records a plan. A photo shows the first attempt. A diary entry a week 
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
-[Compose retrieval pipelines](docs/retrieval-pipeline.md) with a data-only strategy profile or trusted application callbacks.
+[Five-minute example](docs/retrieval-pipeline.md) · Teach TiMem to tell a decision from a suggestion, compare the results and share the settings.
 
 ## Try it
 
@@ -67,6 +67,29 @@ Use `Memory("journal.db", user="reader")` for a persistent, user-bound journal. 
 The checkout also includes an [offline reader for possible goals](docs/directions.md). Replay a journal across different dates to see an attempt, a stated intention and a subsequent pause with each source attached. The [pursuit reader](docs/pursuits.md) follows a question as methods change. It reads new evidence independently, then compares it with prior attempts and counterexamples. The [period reader](docs/reflection.md) offers a second view of the same evidence.
 
 [Evidence discovery](docs/discovery.md) ranks recurring terms, changes and one-off intentions before a reader sees any text. It works offline and returns references within a character budget.
+
+## What did the team decide?
+
+The team chose PostgreSQL on Tuesday. Someone suggested MySQL on Wednesday.
+Keep both messages. Use the latest one for a catch-up and prefer a decision
+when answering a question about the database.
+
+```python
+from timem import Memory, RetrievalPipeline, Stream
+
+chat = Stream("project", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
+decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
+
+with Memory(streams=[chat]) as m:
+    chosen = m.add(["Approved: Atlas uses PostgreSQL."], stream="project", at="2025-01-07T12:00:00Z")
+    idea = m.add(["Idea: Try MySQL for Atlas."], stream="project", at="2025-01-08T12:00:00Z")
+    assert m.search("Atlas", limit=1)[0].ref == idea
+    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == chosen
+```
+
+The journal ranking options need the checkout. On Linux or macOS, run
+`PYTHONPATH=src python examples/coding_memory.py` from its root.
+[Change the rules, replay an earlier date and export JSON](docs/retrieval-pipeline.md).
 
 ## Ask a question and check the evidence
 
@@ -293,6 +316,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.locate(hit)` | Resolve visible evidence to its original item, block, message, timecode or blob ID. |
 | `m.update(ref, **changes)` · `m.delete(ref)` | Revise the current version. Stale writes raise `Conflict`. |
 | `m.search("wind")` | Prefer literal matches. Multi-term questions can fall back to ranked direct hits. Use `literal=True` to require the substring. |
+| `m.search(query, pipeline=...)` · `m.recall(query, reranker=...)` | [Order matches](docs/retrieval-pipeline.md) by date, stage or a Python score before applying the page limit. |
 | `m.timeline()` | Browse episodes in event order. |
 | `m.visualize()` | Return a private, offline HTML snapshot in Chinese. It contains readable evidence. Later deletions do not revoke exported copies. |
 | `m.memories(query)` | Read evolving histories with their current episode and evidence. The query is optional. |
@@ -301,6 +325,7 @@ These checks measure different tasks. The public retrieval runs score source IDs
 | `m.trace(segment)` | Follow processor citations starting at the result. |
 | `m.get(ref)` · `m.versions(ref)` | Open an exact original or inspect its revisions. |
 | `to_json(result)` | Serialize a story, timeline, trace or original for a host app. |
+| `Memory.from_config(settings)` · `m.to_config()` | Load or export processing rules and retrieval preferences separately from the journal. |
 
 All reads accept `as_of`. Supply timezone-aware timestamps. `start` and `end` filter overlapping segment intervals in that snapshot. For an exact topic filter, pass `topic=`. A positional question always searches across the allowed records. [Replaying an older database](https://github.com/2049lab/timem/blob/main/docs/releasing.md#replay-an-older-journal)
 

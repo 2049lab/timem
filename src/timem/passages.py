@@ -20,7 +20,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 
 from .model import Time, stamp
-from .retrieval import RankedCandidate, RetrievalPipeline, _lexical, _terms, tokens
+from .retrieval import RankedCandidate, RetrievalPipeline, _lexical, _reciprocal, _terms, tokens
 
 if TYPE_CHECKING:
     from .evidence import EvidencePolicy
@@ -42,7 +42,6 @@ _TIMEOUT = 0.8
 _MAX_TERMS = 100_000  # Bound retained term counts across prepared passages.
 _BLOCK_SIZE = 128
 _SHORT_TEXT = 256
-_RRF = 60
 _Key = tuple[tuple[str, bool, str], str, int]
 _LOG = logging.getLogger(__name__)
 
@@ -72,8 +71,13 @@ class Source:
     quotes: frozenset[int] = frozenset()
     context_types: frozenset[str] = frozenset()
     vector_lengths: tuple[int, ...] = ()
+    stages: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.stages, tuple) or any(
+            not isinstance(s, str) for s in self.stages
+        ):
+            raise ValueError("Expected a tuple of stage names")
         if any(type(n) is not int or n <= 0 for n in self.vector_lengths):
             raise ValueError("Invalid vector chunk size")
         if self.turns and len(self.turns) != len(self.parts):
@@ -636,7 +640,7 @@ class PassageIndex:
             key = groups.get(hit.item, hit.item)
             if key not in hits:
                 hits[key] = hit
-                scores[key] = 1 / (_RRF + len(hits))
+                scores[key] = _reciprocal(len(hits))
                 if pipeline.reorders:
                     text_ranks[key] = len(hits)
         vector_ranks: dict[str, int] = {}
@@ -668,7 +672,7 @@ class PassageIndex:
                 hits[key] = Hit(item, None, row)
             elif hits[key].item == item:
                 hits[key] = replace(hits[key], vector=row)
-            scores[key] = scores.get(key, 0.0) + 1 / (_RRF + len(vector_ranks))
+            scores[key] = scores.get(key, 0.0) + _reciprocal(len(vector_ranks))
         ordered = [hits[i] for i in sorted(scores, key=scores.__getitem__, reverse=True)]
         if selection is None:
             return ordered[:limit]
@@ -692,6 +696,7 @@ class PassageIndex:
                         text_ranks.get(group),
                         vector_ranks.get(group),
                         fusion_ranks[item],
+                        self._entries[item].source.stages,
                     )
                 )
             return [by_id[item] for item in pipeline.order(term, records)]

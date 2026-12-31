@@ -8,7 +8,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import zip_longest
 from types import MappingProxyType
@@ -25,7 +25,7 @@ from typing import (
 )
 
 from .inputs import REFERENCES
-from .model import Passage, Point, Segment, instant, stamp
+from .model import Passage, Point, Segment, instant, label, stamp
 from .processors import preview
 
 # Grammatical words and prompt scaffolding do not make good links between events.
@@ -52,6 +52,11 @@ _SIGNALS = re.compile(
     re.I,
 )
 Similarity = Callable[[str, tuple[str, ...]], Iterable[Optional[float]]]
+Reranker = Callable[[Segment], float]
+
+
+def _reciprocal(rank: int) -> float:
+    return 1 / (60 + rank)
 
 
 def _latin(word: str) -> str:
@@ -456,6 +461,14 @@ def _calendar(query: str) -> str:
         return ""
 
 
+@dataclass
+class _Routes:
+    """The two orders before a journal's similarity scores are blended."""
+
+    text: dict[tuple, int] | None = None
+    semantic: dict[tuple, int] = field(default_factory=dict)
+
+
 def rank(
     db: sqlite3.Connection,
     user: str,
@@ -467,6 +480,7 @@ def rank(
     expand: bool = True,
     similarity: Similarity | None = None,
     historical: bool = False,
+    routes: _Routes | None = None,
 ) -> tuple[list[sqlite3.Row], bool]:
     """Score direct evidence, then let strong leads supply missing context."""
     terms = tokens(query)[:24]
@@ -652,10 +666,13 @@ def rank(
     blended = False
     semantic = []
     if similarity is not None:
-        shortlist = sorted(scores, key=priority, reverse=True)[:64]
+        lexical = sorted(scores, key=priority, reverse=True)
         blended, semantic, overflow = _semantic(
-            db, where, params, query, similarity, shortlist, pool, remember, scores, limit
+            db, where, params, query, similarity, lexical[:64], pool, remember, scores, limit
         )
+        if routes is not None:
+            routes.text = {k: i for i, k in enumerate(lexical, 1)}
+            routes.semantic = {k: i for i, k in enumerate(semantic, 1)}
         clipped |= overflow
     ordered = sorted(scores, key=priority, reverse=True)
     if semantic:
@@ -927,6 +944,7 @@ class RankedCandidate:
     text_rank: int | None
     vector_rank: int | None
     fusion_rank: int
+    stages: tuple[str, ...] = ()
 
 
 def _checked_ids(ids: Iterable[str], visible: Collection[str]) -> list[str]:
@@ -942,12 +960,13 @@ def _checked_ids(ids: Iterable[str], visible: Collection[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class RetrievalPipeline:
-    """Compose passage retrieval per request. See docs/retrieval-pipeline.md."""
+    """Select recall and ordering for a journal or a prepared passage index."""
 
     recall: str = "hybrid"
     ranking: str = "default"
     candidates: Callable[[str, Mapping[str, str]], Iterable[str]] | None = None
     ranker: Callable[[str, tuple[RankedCandidate, ...]], Iterable[str]] | None = None
+    prefer_stages: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.recall) is not str or self.recall not in ("hybrid", "text"):
@@ -957,31 +976,42 @@ class RetrievalPipeline:
         for strategy in (self.candidates, self.ranker):
             if strategy is not None and not callable(strategy):
                 raise ValueError("Expected callable strategy")
+        if not isinstance(self.prefer_stages, (list, tuple)):
+            raise ValueError("prefer_stages must be a sequence of stage names")
+        stages = tuple(label(s) for s in self.prefer_stages)
+        if len(set(stages)) != len(stages):
+            raise ValueError("Repeated stage in prefer_stages")
+        object.__setattr__(self, "prefer_stages", stages)
 
     @classmethod
-    def from_config(cls, config: Mapping[str, str]) -> RetrievalPipeline:
+    def from_config(cls, config: Mapping[str, Any]) -> RetrievalPipeline:
         """Only built-in strategies may be selected by data."""
-        if not isinstance(config, Mapping) or set(config) - {"recall", "ranking"}:
+        if not isinstance(config, Mapping) or set(config) - {
+            "recall",
+            "ranking",
+            "prefer_stages",
+        }:
             raise ValueError("Expected a retrieval strategy object")
-        return cls(
-            recall=config.get("recall", "hybrid"), ranking=config.get("ranking", "default")
-        )
+        return cls(**config)
+
+    def to_config(self) -> dict[str, Any]:
+        """Export portable settings. Never silently drop a Python strategy."""
+        if self.candidates is not None or self.ranker is not None:
+            raise ValueError("Cannot export Python retrieval callbacks")
+        result: dict[str, Any] = {"recall": self.recall, "ranking": self.ranking}
+        if self.prefer_stages:
+            result["prefer_stages"] = list(self.prefer_stages)
+        return result
 
     @classmethod
     def from_json(cls, value: str) -> RetrievalPipeline:
-        def unique(pairs):
-            fields = dict(pairs)
-            if len(fields) != len(pairs):
-                raise ValueError("Duplicate retrieval field")
-            return fields
-
         if type(value) is not str or len(value) > 1024:
             raise ValueError("Expected a small JSON strategy object")
-        return cls.from_config(json.loads(value, object_pairs_hook=unique))
+        return cls.from_config(json.loads(value, object_pairs_hook=_unique_fields))
 
     @property
     def reorders(self) -> bool:
-        return self.ranking != "default" or self.ranker is not None
+        return self.ranking != "default" or bool(self.prefer_stages) or self.ranker is not None
 
     def shortlist(self, term: str, visible: dict[str, str]) -> list[str]:
         if self.candidates is None:
@@ -993,6 +1023,13 @@ class RetrievalPipeline:
             rows.sort(key=lambda row: row.at, reverse=True)
         elif self.ranking == "fusion":
             rows.sort(key=lambda row: row.fusion_rank)
+        if self.prefer_stages:
+            priority = {stage: i for i, stage in enumerate(self.prefer_stages)}
+            rows.sort(
+                key=lambda row: min(
+                    (priority[s] for s in row.stages if s in priority), default=len(priority)
+                )
+            )
         if self.ranker is None:
             return [row.item for row in rows]
         visible = {row.item for row in rows}
@@ -1000,3 +1037,10 @@ class RetrievalPipeline:
         if len(items) != len(visible):
             raise ValueError("Expected one rank for every candidate")
         return items
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate configuration field")
+    return fields

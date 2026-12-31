@@ -1,20 +1,150 @@
-# Compose passage retrieval
+# Choose what comes back first
+
+## A five-minute experiment
+
+Which database did the team pick for Atlas? The last message is a suggestion.
+Try [the example](../examples/coding_memory.py) from a checkout with Python 3.9+
+and SQLite. It runs in memory. The journal options here require the checkout
+or its wheel. The 0.8.0 release supports the passage API below.
+
+```sh
+python -m pip install .
+python examples/coding_memory.py
+python examples/coding_memory.py --export > project.json
+python examples/coding_memory.py --config project.json
+```
+
+| Run | First match | What changed |
+| --- | --- | --- |
+| Recent | Jan 3 · MySQL | The newest message has no recognized stage. |
+| With rules | Jan 3 · MySQL | The prefix 建议： marks a suggestion as `open`. |
+| With ranking | Jan 2 · PostgreSQL | 拍板： marks decisions. Among them the latest wins. |
+| On Jan 1 | Jan 1 · SQLite | Neither later message was known at this cutoff. |
+
+Edit `project.json`. Change `"prefer_stages": ["decision"]` to `["open"]` and
+repeat the last command. The third line now shows MySQL. Omit `--config` to
+return to the original example. For historical reads, supply both `at` and
+`observed_at` on import. Otherwise the journal first learns of a message at
+the time you import it.
+
+## Reuse the same settings
+
+Pass a Python mapping or a JSON string to `Memory.from_config`. A TOML
+reader can supply the same mapping. For a file, pass its decoded contents.
+
+```python
+import json
+from timem import Memory, RetrievalPipeline
+
+settings = {
+    "streams": [{"name": "project", "kind": "chat",
+                 "rules": [["Approved:", "decision"], ["Idea:", "open"]]}],
+    "pipeline": {"ranking": "recent", "prefer_stages": ["decision"]},
+}
+with Memory.from_config(settings) as m:
+    approved = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+                     at="2025-01-02T12:00:00Z")
+    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+                 at="2025-01-03T12:00:00Z")
+    assert m.recall("Atlas", limit=1).sources == (approved,)
+    assert m.search("Atlas", pipeline=RetrievalPipeline(), limit=1)[0].ref == idea
+    exported = json.dumps(m.to_config(), ensure_ascii=False)
+
+with Memory.from_config(exported) as fresh:
+    assert fresh.search() == []
+    assert fresh.to_config() == json.loads(exported)
+```
+
+Both top-level fields are optional. A [stream](processors.md) takes `name`,
+`kind`, ordered `rules` pairs and an optional string `version`. The pipeline
+uses the fields below. Unknown options and duplicate JSON keys raise errors.
+Keep file paths, user identity and rebuild permission in the calling code.
+Only share settings you have reviewed, including any text in the rules.
+Exporting unsupported settings such as custom processors or rankers raises
+an error. Distribute those functions in a Python module with a working example.
+
+To share this checkout before publication, build a wheel with
+`python -m pip wheel --no-deps . -w dist`. Copy the wheel and
+`coding_memory.py` into an empty directory, then run
+`uv run --no-index --find-links . coding_memory.py` with a compatible Python
+already installed. The script declares its dependency using
+[PEP 723](https://peps.python.org/pep-0723/).
+
+To check for regressions, run the [frozen bilingual questions](benchmarks.md)
+with the same file. The report compares the default and configured readers on
+the same 28 questions, cutoffs and six-source limit. With `--details`, each
+side lists the missing and extra source revisions. These fixtures use plain
+text, so chat prefix rules have no effect here. Use the Atlas example to
+check those rules.
+
+```sh
+python benchmarks/untagged.py --compare project.json --details
+```
+
+## Query options
+
+Use `Memory(pipeline=...)` to set the default for `search` and `recall`.
+A per-call `pipeline=` replaces that default for one read. The shortcut
+`ranking=` changes only the base ordering. A new retrieval preference needs
+no rebuild. Changing the [stream rules](processors.md) changes the write
+policy. Test those in a fresh journal before reinterpreting stored history.
+
+| Pipeline option | Effect |
+| --- | --- |
+| `recall` | `hybrid` (default) allows a configured similarity function on journal recall or a vector backend on passage reads. `text` skips this route. Journal search stays lexical. |
+| `ranking` | `default` keeps the reader's order. `fusion` uses reciprocal rank fusion. `recent` sorts by descending source time. Ties keep their previous order. |
+| `prefer_stages` | An ordered list of stage names. A segment takes the earliest matching priority across its points. Other matches follow. Prepared passages can supply `Source.stages`. |
+
+A preference applies to the whole segment. A conversation may mention
+several decisions, or contain none. Check the actual point and its locator
+before treating a result as a decision.
+
+For a one-off rule pass a Python `reranker` that scores a segment. Higher
+finite numbers win. A boolean works too. Ties preserve the pipeline order.
+
+```python
+from timem import Memory, Stream
+
+def approved(segment):
+    return any(p.stage == "decision" for p in segment.points)
+
+with Memory(streams=[Stream("chat", "chat", rules=(("OK:", "decision"),))]) as m:
+    choice = m.add(["OK: Atlas uses PostgreSQL."], at="2025-01-02T12:00:00Z")
+    m.add("Atlas migration notes", at="2025-01-03T12:00:00Z")
+    hit, = m.search("Atlas", ranking="recent", reranker=approved, limit=1)
+    assert hit.ref == choice
+    assert m.get(hit.ref).data["messages"][0] == hit.points[0].text
+```
+
+Journal search still prefers literal matches. Set `literal=True` to disable
+the fallback to individual cues. Ordering operates on a bounded pool before
+the page limit. The pool requests three times the page size, with a minimum
+of 64 and a maximum of 1,000. Older matches outside this pool cannot be
+promoted. Recall allocates the excerpt budget by rank and presents the
+selected evidence chronologically. Timeline and stored histories keep their
+own ordering.
+
+For advanced callbacks, `pipeline.candidates` receives the IDs of all visible
+segments in the requested scope and their source version strings. This
+enumerates the scoped snapshot, so use it only when you need a shortlist.
+Each journal ID encodes `[stream, source, part]` as JSON. Treat IDs as local
+to this read. The shortlist restricts both lexical and similarity lookups.
+The optional `pipeline.ranker` below can also inspect `row.stages`.
+Choose either this batch ranker or the per-segment `reranker`. Callbacks
+cannot re-enter the journal. Keep authorization in the application.
+
+## Prepared passages
 
 `PassageIndex.recall` accepts a per-request `pipeline`. The default runs the existing
 text and optional vector routes, reciprocal rank fusion and, when supplied, the
 caller's evidence policy. No pipeline state is stored on the index.
 
-| JSON field | Values |
-| --- | --- |
-| `recall` | `hybrid` (default) allows scoped vectors when eligible. `text` skips the vector backend. |
-| `ranking` | `default` retains evidence order. `fusion` uses reciprocal rank order. `recent` sorts by descending source time, preserving ties. |
-
-Both fields are optional. `from_config` accepts the decoded object. Unknown fields,
+All pipeline fields are optional. `from_config` accepts the decoded object. Unknown fields,
 duplicate JSON keys and unrecognized names fail closed. Configuration can only
 choose built-in strategies. It cannot import code, specify a backend, change
 permissions, relax filters or set the evidence budget.
 
-## Built-in configuration and trusted application callbacks
+### Built-in configuration and trusted application callbacks
 
 ```python
 from timem.evidence import EvidencePolicy

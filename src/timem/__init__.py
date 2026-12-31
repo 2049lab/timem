@@ -22,6 +22,7 @@ from .model import (
     Stream,
     to_json,
 )
+from .retrieval import RankedCandidate, RetrievalPipeline
 
 __all__ = [
     "Change",
@@ -38,8 +39,10 @@ __all__ = [
     "Passage",
     "Point",
     "Processor",
+    "RankedCandidate",
     "Recognizer",
     "Ref",
+    "RetrievalPipeline",
     "Segment",
     "Story",
     "Stream",
