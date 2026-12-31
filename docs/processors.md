@@ -2,16 +2,24 @@
 
 A stream names one line of material with its own format, cadence and interpretation. Choose a built-in kind, add literal stage rules, or supply a callable. Different streams can share a kind.
 
-To see how a stage affects the next query, [compare two rankings on the same messages](retrieval-pipeline.md).
+Install with `python -m pip install timem-core`. The stream below labels
+build failures when messages arrive. One query can then prioritize failures
+while another shows the latest update.
 
 ```python
-from timem import Memory, Stream
+from timem import Memory, RetrievalPipeline, Stream
 
-studio = Stream("studio", "chat", rules=(("We printed", "action"), ("It broke", "feedback")))
-with Memory(streams=[studio]) as m:
-    m.add(["We printed a frame.", "It broke."], stream="studio")
-    assert m.search()[0].points[1].stage == "feedback"
+builds = Stream("builds", "chat", rules=(("Failed:", "failure"),))
+failures = RetrievalPipeline(prefer_stages=("failure",))
+with Memory(streams=[builds]) as m:
+    error = m.add(["Failed: RX17 timeout"], stream="builds", at="2025-01-02T12:00:00Z")
+    retry = m.add(["Retrying RX17"], stream="builds", at="2025-01-02T12:01:00Z")
+    assert m.search("RX17", limit=1)[0].ref == retry
+    hit, = m.search("RX17", pipeline=failures, limit=1)
+    assert hit.ref == error and hit.points[0].stage == "failure"
 ```
+
+See [query options](retrieval-pipeline.md) for reusable settings and Python callbacks.
 
 ## Built-in input shapes
 
@@ -207,7 +215,9 @@ with Memory(similarity=compare) as m:
     assert story.sources == (target,)
 ```
 
-An application call to `m.recall(question)` or `m.memories(question)` with nonblank text and at least one visible candidate invokes the callback. It receives the question and a tuple of candidate texts after user, stream, topic and time filters. Return one finite score per passage in order, with higher values indicating closer matches. Use `None` for a passage you cannot score. Keep scoring self-contained. Calling back into `Memory` from this function raises `RuntimeError`.
+By default, `m.recall(question)` and `m.memories(question)` invoke the callback for nonblank queries with visible candidates. Pass `pipeline=RetrievalPipeline(recall="text")` to `m.recall` to skip similarity scoring for that read. Journal search stays lexical.
+
+The callback receives the question and a tuple of candidate texts after user, stream, topic and time filters. Return one finite score per passage in order, with higher values indicating closer matches. Use `None` for a passage you cannot score. Keep scoring self-contained. Calling back into `Memory` from this function raises `RuntimeError`.
 
 The callback can see more texts than the final `limit` allows. It scores a bounded candidate set, so it cannot recover a passage outside that set. If the function sends text to a service, that service receives both the question and candidate passages. Choose a provider allowed to see this data. The SDK never calls this function during ingestion, replay or `ctx.recall()`. For an example with a local encoder, see [the BGE guide](bge.md).
 

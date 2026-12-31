@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["timem-core>=0.9.0.dev0,<0.10"]
+# dependencies = ["timem-core>=0.9.0,<0.10"]
 # ///
 """Which database did Atlas choose? Run with --export to share just the settings."""
 

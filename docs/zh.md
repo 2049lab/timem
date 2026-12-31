@@ -6,7 +6,7 @@
 
 ## 安装与读写
 
-需要 Python 和支持 JSON 函数的 SQLite。默认安装没有必需的第三方运行时依赖，基础示例可以离线运行。
+需要 Python 3.9 或更高版本，以及支持 JSON 函数的 SQLite。默认安装没有必需的第三方运行时依赖，基础示例可以离线运行。
 
 ```sh
 python -m pip install timem-core
@@ -30,20 +30,35 @@ with Memory() as m:
 
 `Memory()` 每次创建独立内存库。换成 `Memory("journal.db", user="reader")` 就能落盘。同一用户、同一条流里，稳定的 `source` 标识一份原始资料。相同内容重试会返回原引用，内容变化用 `update`。更新、删除需要当前版本的引用。旧引用仍能通过 `get` 查看，删除只在日志里加一条删除记录。
 
-**旧格式 SQLite 库需要在新库回放。** 停止旧写入并备份，用原来的程序导出仍有权使用的原件和修订记录。另建数据库，按观测顺序导入，核对历史快照后切换。`rebuild=True` 只用于同一存储格式内重建处理结果，无法转换旧库。详见[升级说明](releasing.md)。
+已有数据库的兼容性与回放步骤见[升级说明](releasing.md)。
 
 ## 五分钟试一次检索策略
 
-Atlas 先选了 SQLite，第二天改用 PostgreSQL。第三天有人建议试试 MySQL。
-查最近的讨论和查已经做出的决定，各该返回哪条？
+Atlas 已经选定 PostgreSQL，第二天又有人提议试试 MySQL。安装后直接运行下面的代码，分别查最近的消息和已经做出的决定。
 
-在 Linux 或 macOS 上，从 TiMem 源码目录运行[这个例子](../examples/coding_memory.py)。只用三条示例消息和临时内存库，不需要模型。下列功能需要当前源码或对应的安装包，0.8.0 尚未提供。
+```python
+from timem import Memory, RetrievalPipeline, Stream
 
-```sh
-PYTHONPATH=src python examples/coding_memory.py
+project = Stream("project", "chat", rules=(("拍板：", "decision"), ("建议：", "open")))
+decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
+with Memory(streams=[project]) as m:
+    choice = m.add(["拍板：Atlas 改用 PostgreSQL。"], stream="project", at="2025-01-02T12:00:00Z")
+    idea = m.add(["建议：Atlas 可以尝试 MySQL。"], stream="project", at="2025-01-03T12:00:00Z")
+    assert m.search("Atlas", limit=1)[0].ref == idea
+    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == choice
+
+    hit, = m.search("Atlas", ranking="recent", limit=1,
+                    reranker=lambda s: any(p.stage == "decision" for p in s.points))
+    assert hit.ref == choice
 ```
 
-也可以在虚拟环境中用 `python -m pip install .` 安装，然后运行 `python examples/coding_memory.py`。
+写入时，`rules` 根据消息前缀标注阶段。查询时，`prefer_stages` 让包含决定的片段排在前面。这个偏好只对本次查询生效。若没有决定，建议仍可能排第一，使用结果前要核对原话和标签。
+
+最后一次查询用 `reranker` 函数给候选片段打分，含有决定的片段得分更高，同分保留原顺序。参见[自定义排序与检索范围](retrieval-pipeline.md)。
+
+### 用仓库示例对比配置
+
+[完整示例](../examples/coding_memory.py)还加入了 1 月 1 日选用 SQLite 的早期决定。在仓库根目录运行 `python examples/coding_memory.py`，可以看到四次查询的结果。
 
 ```text
 Recent  [unknown] 建议：Atlas 可以尝试 MySQL。
@@ -57,30 +72,13 @@ On Jan 1  [decision] 拍板：Atlas 使用 SQLite。
 把配置导出，打开 `project.json`，将 `prefer_stages` 改成 `["open"]`，再运行一次。第三行会选中 MySQL。删掉这个偏好即可恢复按时间排序。
 
 ```sh
-PYTHONPATH=src python examples/coding_memory.py --export > project.json
-PYTHONPATH=src python examples/coding_memory.py --config project.json
+python examples/coding_memory.py --export > project.json
+python examples/coding_memory.py --config project.json
 ```
 
 配置可直接发给使用相同版本的同事。它包含流名、前缀规则和检索设置。分享前检查自己填写的规则文本。对方可以用 `Memory.from_config(path.read_text(encoding="utf-8"))` 读取。只改排序无需重建，改加工规则建议先用新库对比。
 
-用 `PYTHONPATH=src python benchmarks/untagged.py --compare project.json --details` 对比默认和自定义配置在 [28 道固定问题](benchmarks.md)上的表现。两组共用相同的问题、历史时点和六条来源上限。检查 `missing` 和 `extra` 就能看到漏掉和多选的原件版本。题库使用纯文本，聊天前缀规则仍需用上面的三条消息验证。
-
-也可以只对一次查询写 Python 函数。分数高的片段排在前面，同分保留原顺序。这里用 `any` 兼容没有发言或有多条发言的片段。
-
-```python
-from timem import Memory, Stream
-
-project = Stream("project", "chat", rules=(("拍板：", "decision"),))
-with Memory(streams=[project]) as m:
-    choice = m.add(["拍板：Atlas 改用 PostgreSQL。"], stream="project", at="2025-01-02T12:00:00Z")
-    m.add(["建议：Atlas 可以尝试 MySQL。"], stream="project", at="2025-01-03T12:00:00Z")
-    hit, = m.search("Atlas", ranking="recent", limit=1,
-                    reranker=lambda s: any(p.stage == "decision" for p in s.points))
-    assert hit.ref == choice
-    print(hit.points[0].text, hit.points[0].locator)
-```
-
-优先级只调整候选顺序。若没有决定，建议仍可能排第一。需要确切结论时要核对命中片段里的原话与标签。[检索参数、范围与限制](retrieval-pipeline.md)
+在仓库根目录用 `python benchmarks/untagged.py --compare project.json --details` 对比默认和自定义配置在 [28 道固定问题](benchmarks.md)上的表现。两组共用相同的问题、历史时点和六条来源上限。检查 `missing` 和 `extra` 就能看到漏掉和多选的原件版本。题库使用纯文本，聊天前缀规则仍需用上面的三条消息验证。
 
 ## 一段记忆怎么长出来
 

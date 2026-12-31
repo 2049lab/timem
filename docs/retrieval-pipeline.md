@@ -2,13 +2,38 @@
 
 ## A five-minute experiment
 
-Which database did the team pick for Atlas? The last message is a suggestion.
-Try [the example](../examples/coding_memory.py) from a checkout with Python 3.9+
-and SQLite. It runs in memory. The journal options here require the checkout
-or its wheel. The 0.8.0 release supports the passage API below.
+The team approved PostgreSQL for Atlas, then someone suggested MySQL.
+Try the same query twice. First ask for the latest message, then give
+decisions priority. The example runs in memory with Python 3.9+ and SQLite.
 
 ```sh
-python -m pip install .
+python -m pip install timem-core
+```
+
+```python
+from timem import Memory, RetrievalPipeline, Stream
+
+project = Stream("project", "chat", rules=(("Approved:", "decision"), ("Idea:", "open")))
+decisions = RetrievalPipeline(ranking="recent", prefer_stages=("decision",))
+
+with Memory(streams=[project]) as m:
+    choice = m.add(["Approved: Atlas uses PostgreSQL."], stream="project",
+                   at="2025-01-02T12:00:00Z")
+    idea = m.add(["Idea: try MySQL for Atlas."], stream="project",
+                 at="2025-01-03T12:00:00Z")
+    assert m.search("Atlas", limit=1)[0].ref == idea
+    assert m.search("Atlas", pipeline=decisions, limit=1)[0].ref == choice
+```
+
+The stream labels messages on write. The pipeline puts the decision first
+for this query. Other queries keep their default order.
+
+## Compare settings in the repository
+
+The [example script](../examples/coding_memory.py) adds an earlier SQLite
+decision and a historical query. Run these commands from the repository root.
+
+```sh
 python examples/coding_memory.py
 python examples/coding_memory.py --export > project.json
 python examples/coding_memory.py --config project.json
@@ -63,15 +88,8 @@ Only share settings you have reviewed, including any text in the rules.
 Exporting unsupported settings such as custom processors or rankers raises
 an error. Distribute those functions in a Python module with a working example.
 
-To share this checkout before publication, build a wheel with
-`python -m pip wheel --no-deps . -w dist`. Copy the wheel and
-`coding_memory.py` into an empty directory, then run
-`uv run --no-index --find-links . coding_memory.py` with a compatible Python
-already installed. The script declares its dependency using
-[PEP 723](https://peps.python.org/pep-0723/).
-
-To check for regressions, run the [frozen bilingual questions](benchmarks.md)
-with the same file. The report compares the default and configured readers on
+From the repository root, run the [frozen bilingual questions](benchmarks.md)
+with the exported `project.json`. The report compares the default and configured readers on
 the same 28 questions, cutoffs and six-source limit. With `--details`, each
 side lists the missing and extra source revisions. These fixtures use plain
 text, so chat prefix rules have no effect here. Use the Atlas example to
@@ -147,9 +165,9 @@ permissions, relax filters or set the evidence budget.
 ### Built-in configuration and trusted application callbacks
 
 ```python
+from timem import RetrievalPipeline
 from timem.evidence import EvidencePolicy
 from timem.passages import PassageIndex, Source
-from timem.retrieval import RetrievalPipeline
 
 docs = {
     "plan": Source("2025-01-01T00:00:00Z", ("Orchard needs a windbreak.",)),
