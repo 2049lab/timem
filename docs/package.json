@@ -1,0 +1,15 @@
+{
+  "name": "timem-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build && node .vitepress/verify.mjs",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4",
+    "vue": "^3.5.13",
+    "parse5": "^7.3.0"
+  }
+}

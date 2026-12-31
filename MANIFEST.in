@@ -3,3 +3,9 @@ include benchmarks/*.py
 include docs/*.md
 include examples/*.py examples/*.swift
 include tests/*.py
+recursive-include docs/start *.md
+recursive-include docs/concepts *.md
+recursive-include docs/guides *.md
+recursive-include docs/reference *.md
+recursive-include docs/evaluation *.md
+recursive-include docs/zh *.md
