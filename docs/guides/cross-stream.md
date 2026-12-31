@@ -74,5 +74,5 @@ The grouping rules marked the second episode as `changed`. The log confirms that
 ## Next steps
 
 - [Memory model](../concepts/memory.md) connects segments, episodes and memories.
-- [Design principles](../concepts/design.md) explains why a shared history and a shared occurrence need separate decisions.
+- [Design philosophy](../concepts/design.md) explains why a shared history and a shared occurrence need separate decisions.
 - [Sync a data feed](../guides/production.md) moves the example into a persistent SQLite file.

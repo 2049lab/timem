@@ -52,4 +52,4 @@ TiMem 分别记录事件发生的时间和系统收到每个版本的时间。�
 
 基础库使用 Python 和 SQLite，写入、归组、检索和溯源都能离线运行，无需模型或 API 密钥。应用可以[自定义数据流处理器](processors.md)，也可以按需[接入模型](models.md)来转写语音、描述图像或辅助归组。
 
-[快速开始](start/quickstart.md) · [设计原则](concepts/design.md) · [Python API](reference/index.md)
+[快速开始](start/quickstart.md) · [设计哲学](concepts/design.md) · [Python API](reference/index.md)

@@ -52,4 +52,4 @@ An overview keeps references to the start of a history, key changes and recent r
 
 The core library uses Python and SQLite. Writing, grouping, retrieval and tracing run offline without a model or API key. Applications can [define stream processors](processors.md) and [add models](models.md) for transcription, image descriptions or grouping.
 
-[Quickstart](start/quickstart.md) · [Design principles](concepts/design.md) · [Python API](reference/index.md)
+[Quickstart](start/quickstart.md) · [Design philosophy](concepts/design.md) · [Python API](reference/index.md)

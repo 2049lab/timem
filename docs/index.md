@@ -1,30 +1,34 @@
 ---
-description: TiMem is a framework for organizing multimodal personal context into memories over time. It runs locally with Python and SQLite.
+description: TiMem is a multimodal, temporal memory framework for personal context. It connects partial observations into episodes and links episodes about the same subject into a history you can trace.
 ---
 
 # TiMem overview
 
 ## Why TiMem? {#why-timem}
 
-One person’s work can span many apps and devices. Chats store messages, documents change in versions, and audio and screen recordings capture continuous activity. These sources use different formats and time scales. They rarely share an identifier.
+**The boundaries of a record rarely match the boundaries of what happened.**
 
-**Unrelated activities can happen at the same time. A single activity can span months.** A timeline alone makes it hard to tell which records belong together. Searching for similar passages can bring back an old state as if it were still current.
+A single experience has many aspects. Language can convey intent, an image preserves spatial relationships, and sound and movement unfold over time. Each observation captures only part of the experience. Their formats, time scales and levels of detail can differ even when they describe the same occurrence.
 
-TiMem lets an application retrieve the latest state of a subject, follow the changes that led to it and check the evidence for each change.
+One conversation can cover several subjects. A single activity can stop, resume and evolve over months. Similarity and timing offer clues, but neither alone can tell us which records belong together.
+
+TiMem starts with two questions. **Which observations describe the same episode? What connects separate episodes as the subject changes over time?**
 
 ## Memory model {#memory-model}
 
-**Write by source, organize by episode and read by question.** Each stream accepts records independently. TiMem groups segments across streams into episodes and links successive episodes about the same subject into a history.
+Each stream preserves its own records and timestamps. Related segments across streams form an **episode** (`Episode`). Successive episodes about the same subject form a **memory** (`Story`).
 
 ---
 
-## Design choices {#design-principles}
+## Design philosophy {#design-principles}
 
-- **Keep original evidence.** An overview selects key changes. For details, follow a reference to a message, a document version or a time range in a recording.
-- **Separate event time from observation time.** A late record can fill a gap in an earlier episode. Applications can still query what was known before it arrived.
-- **Separate memory from retrieval.** Writes update histories. Queries select evidence for a particular question. Changing the ranking leaves those histories intact.
+**The world changes. Our understanding of the past changes too.** A new record can describe a change that just happened or supply evidence that was missing earlier. These have different consequences for a history.
 
-[Design principles](concepts/design.md) covers the tradeoffs. [Memory model](concepts/memory.md) and [Streams and dependencies](concepts/streams.md) show how they translate to code.
+- **Keep observations and allow interpretations to change.** TiMem stores source records separately from inferred relationships. New evidence can change a grouping while references still lead back to the original.
+- **Distinguish event time from observation time.** Revisit the past with the evidence available today or ask what was known at the time.
+- **Let one history answer many questions.** Writes organize episodes and histories. Queries select evidence for a specific question. Details omitted from a short answer remain searchable.
+
+[Design philosophy](concepts/design.md) explains these tradeoffs. [Memory model](concepts/memory.md) and [Streams and dependencies](concepts/streams.md) show how they translate to Python.
 
 ## Use cases {#use-cases}
 
@@ -36,7 +40,7 @@ TiMem lets an application retrieve the latest state of a subject, follow the cha
 
 ## Limitations {#limitations}
 
-TiMem processes the data you supply. Your application handles capture, sync, authorization and access control. The core library uses local SQLite with serialized writes. Review the [storage limits](start/choose.md#storage-and-concurrency) if multiple servers need to write concurrently.
+TiMem processes the data you supply. Your application handles capture, sync, authorization and access control. The core library runs locally with Python and SQLite. Writes are serialized. Review the [storage limits](start/choose.md#storage-and-concurrency) if multiple servers need to write concurrently.
 
 Automatic grouping can miss connections or combine unrelated records. Overlapping timestamps alone cannot establish causation. Supply transcripts and image descriptions or [configure recognizers](media.md) to produce them.
 

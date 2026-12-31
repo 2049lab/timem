@@ -74,5 +74,5 @@ Evidence: $.chunks[1] @ 10s–20s Checkout smoke test failed.
 ## 下一步 {#next-steps}
 
 - [记忆模型](../concepts/memory.md)解释片段、经历和记忆之间的关系。
-- [设计原则](../concepts/design.md)解释为什么要分开判断“同一次”和“同一件事”。
+- [设计哲学](../concepts/design.md)解释为什么要分开判断“同一次”和“同一件事”。
 - [同步数据流](../guides/production.md)把内存示例扩展到可重开的 SQLite 文件。

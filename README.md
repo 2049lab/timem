@@ -22,17 +22,17 @@
 
 # TiMem · Multimodal Temporal Memory
 
-**TiMem is a local Python framework for multimodal, temporal memory.** It connects personal context across applications and devices. An application can read the latest state of a subject, follow its history and trace a result to the original message, document version or time range in a recording.
+**TiMem is a local Python framework for multimodal, temporal memory.** It connects partial observations into episodes and links episodes about the same subject into a history. An application can read the latest state, follow its evolution and trace results back to their sources.
 
 Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic labels required
 
 ## Why TiMem?
 
-A person’s work can span chats, documents, audio and screen recordings. These sources use different formats and time scales. They rarely share an identifier. A timestamp alone can group unrelated activity, and a search for similar passages can retrieve a state that has since changed.
+The boundaries of a record rarely match the boundaries of what happened. One experience can leave traces in language, images, audio and measurements, each with its own time scale and level of detail. One conversation can cover several subjects. One subject can evolve over months.
 
-TiMem keeps each source in its own stream. It groups related segments across streams into **episodes**, then connects episodes over time into a **memory**. A late record can change the history. A query with `as_of` can still show what was known before it arrived.
+TiMem models two relationships. Which observations describe the **same episode**? Which episodes form a **continuing history**? A later observation can record a new change or revise what we know about the past. TiMem preserves the evidence and distinguishes when something happened from when it became known.
 
-[Overview and limits](https://2049lab.github.io/timem/) · [Quickstart](https://2049lab.github.io/timem/start/quickstart/) · [Features](https://2049lab.github.io/timem/features/) · [Memory model](https://2049lab.github.io/timem/concepts/memory/)
+[Overview and limits](https://2049lab.github.io/timem/) · [Quickstart](https://2049lab.github.io/timem/start/quickstart/) · [Features](https://2049lab.github.io/timem/features/) · [Design philosophy](https://2049lab.github.io/timem/concepts/design/)
 
 ## Quickstart
 
