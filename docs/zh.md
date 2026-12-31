@@ -75,7 +75,7 @@ with Memory() as m:
 
 ## 点开一件事，看看它怎么发生
 
-从源码目录运行 `python examples/timeline.py week.html`，在浏览器打开生成的文件。点「骑行进展」看一周的三个阶段。点「首次独骑」看照片、录音和运动记录分别说明了什么。切换到「关联图」，还能点回几天前的「练习平衡」。
+在 Linux 或 macOS 上，从源码目录运行 `PYTHONPATH=src python examples/timeline.py week.html`，在浏览器打开生成的文件。点「骑行进展」看一周的三个阶段。点「首次独骑」看照片、录音和运动记录分别说明了什么。切换到「关联图」，还能点回几天前的「练习平衡」。
 
 每条泳道沿用一个 `Stream` 的名字。复合泳道也用相同的接口。[骑行示例](../examples/timeline.py)把它命名为「骑行进展」，用 `read` 指定能参考的流，用 `lookback` 指定时间范围。练习结束时写入一个触发记录，处理器在 `Finding.citations` 中选出实际用到的证据。也可以同时加上「睡眠变化」或「项目进度」，各自决定何时写入、如何解读。实线表示引用，虚线表示系统把记录归到了同一条主线。归组可能出错，不能据此推断因果。
 
@@ -320,4 +320,4 @@ PYTHONPATH=src python examples/story.py
 
 内置处理器只使用输入的文字、结构和数值。接入 OCR、转写、视觉或语言模型时，建议把结果作为带观测时间的修订写回。自定义处理器可能因回填、重建或历史查询重复执行。只加载可信代码，妥善保管数据库文件。
 
-[架构与时序语义](architecture.md) · [处理器扩展](processors.md) · [English](../README.md)
+[运行源码测试](https://github.com/2049lab/timem#development) · [架构与时序语义](architecture.md) · [处理器扩展](processors.md) · [English](../README.md)

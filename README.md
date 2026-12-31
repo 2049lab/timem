@@ -32,7 +32,7 @@ Python 3.9+ · SQLite · no mandatory dependencies · no API key · no topic lab
 pip install timem-core
 ```
 
-For the changes on `main`, install from the checkout with `python -m pip install .`.
+To try a change from a checkout, follow the [development steps](https://github.com/2049lab/timem#development).
 **Use a new database.** The new index requires [replaying older sources](https://github.com/2049lab/timem/blob/main/docs/releasing.md#replay-an-older-journal).
 
 ```python
@@ -131,7 +131,7 @@ navigate a collection. Personal activity keeps its own evidence.
 
 ## Follow a week on the timeline
 
-Run `python examples/timeline.py week.html` from the checkout with TiMem installed.
+Run `PYTHONPATH=src python examples/timeline.py week.html` from the checkout on Linux or macOS.
 Open the file locally and select **首次独骑** (first solo ride). The photo shows
 the rider's seat being released. The recording says nobody helped during the ride.
 The motion log supplies the distance. Select **关联图** to revisit earlier practice.
@@ -312,13 +312,26 @@ The journal lives in a local, unencrypted SQLite database. Deletion keeps earlie
 
 ## Development
 
+On Linux or macOS, run the fictional cycling example directly from the checkout with Python 3.9+. It prints the original diary entry and its correction from twenty meters to twelve.
+
 ```sh
 git clone https://github.com/2049lab/timem.git
 cd timem
-python -m pip install . pytest ruff build
-python -m pytest -q
-python examples/evolution.py
-python benchmarks/evolution.py
+python3 -m venv .venv
+. .venv/bin/activate
+PYTHONPATH=src python examples/evolution.py
 ```
+
+Before opening a PR, add a regression test for the behavior you changed and run the checks below. Pytest uses `src` through [pyproject.toml](https://github.com/2049lab/timem/blob/main/pyproject.toml). The example and benchmark use `PYTHONPATH=src` so they pick up edits immediately.
+
+```sh
+python -m pip install pytest ruff 'Pillow>=10.4'
+python -m pytest -q
+ruff check src examples tests benchmarks tools/film
+ruff format --check src examples tests benchmarks tools/film
+PYTHONPATH=src python benchmarks/evolution.py
+```
+
+[CI](https://github.com/2049lab/timem/blob/main/.github/workflows/ci.yml) runs additional benchmarks and checks the installed wheel. If you change packaging, [test the wheel in a separate environment](https://github.com/2049lab/timem/blob/main/docs/releasing.md#test-the-installed-wheel). In your PR, include the commands you ran and any checks you skipped.
 
 [MIT license](https://github.com/2049lab/timem/blob/main/LICENSE)

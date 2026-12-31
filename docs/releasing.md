@@ -53,6 +53,28 @@ python -m build
 python -m twine check --strict dist/*
 ```
 
+## Test the installed wheel
+
+After the build, use a fresh environment outside the checkout. Start with exactly one wheel in `dist/`. This mirrors the [CI example checks](../.github/workflows/ci.yml) and catches files missing from the distribution.
+
+```sh
+(
+  set -eu
+  checkout="$PWD"
+  smoke="$(mktemp -d)"
+  trap 'rm -rf "$smoke"' EXIT
+  python -m venv "$smoke/venv"
+  py="$smoke/venv/bin/python"
+  "$py" -m pip install --no-index dist/*.whl
+  cd "$smoke"
+  for example in "$checkout"/examples/*.py; do
+    "$py" -I "$example"
+  done
+)
+```
+
+Each example must exit successfully. `-I` ignores `PYTHONPATH` and the user site, so the import comes from the installed package.
+
 ## Publish to GitHub
 
 Set the release identifier in `pyproject.toml`. After CI passes, push the
